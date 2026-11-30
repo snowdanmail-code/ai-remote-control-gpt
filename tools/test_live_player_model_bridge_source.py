@@ -14,7 +14,10 @@ class RealCaptureModelBridgeTests(unittest.TestCase):
     def test_model_is_only_asked_on_user_action(self):
         ui=(JAVA/"MainActivity.kt").read_text()
         ocr=(JAVA/"OnDeviceAutomaticOcr.kt").read_text()
-        self.assertIn("АНАЛИЗ ИГРЫ В CHATGPT — ТЕСТ",ui)
+        self.assertNotIn("АНАЛИЗ ИГРЫ В CHATGPT — ТЕСТ",ui)
+        self.assertNotIn("ChatGptCloudBridge.askPrompt(",ui)
+        self.assertIn('button("ТЕСТ РЕШЕНИЯ CHATGPT НА УЧЕБНОЙ РАЗДАЧЕ")',ui)
+        self.assertIn('ChatGptCloudBridge.testDecisionContract(this@MainActivity)',ui)
         self.assertNotIn("ChatGptCloudBridge.askPrompt(",ocr)
     def test_source_does_not_authorize_actions(self):
         x=(JAVA/"LivePlayerModelContext.kt").read_text()
