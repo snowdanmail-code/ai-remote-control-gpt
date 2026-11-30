@@ -190,7 +190,12 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          test -w /dev/kvm
+          sudo udevadm settle
+          # Isolated ephemeral runner: grant only the current build user access.
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm || { echo 'BLOCKED_KVM_PERMISSIONS'; exit 1; }
       - name: Android 16 isolated lab execution gate (real system gestures)
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -210,6 +215,7 @@ jobs:
             adb shell settings put secure enabled_accessibility_services com.example.airemote.dev/com.example.airemote.LiveGestureAccessibilityService
             adb shell settings put secure accessibility_enabled 1
             adb shell am start -W -n com.example.airemote.dev/com.example.airemote.MainActivity
+            adb exec-out screencap -p > artifacts/Code104-device-main.png
             adb shell am instrument -w -r -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/Code104-device-test.log
             adb logcat -d -s Code104Lab:I > artifacts/Code104-device-input.log || true
             grep -F 'OK (1 test)' artifacts/Code104-device-test.log
@@ -220,7 +226,9 @@ jobs:
         with:
           name: code104-device-test-evidence
           if-no-files-found: warn
-          path: artifacts/Code104-device-*.log
+          path: |
+            artifacts/Code104-device-*.log
+            artifacts/Code104-device-*.png
       - name: Publish verified Samsung candidate (not production-ready)
         uses: actions/upload-artifact@v4
         with:
