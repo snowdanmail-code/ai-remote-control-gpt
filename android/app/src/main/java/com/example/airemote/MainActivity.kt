@@ -939,7 +939,10 @@ class MainActivity : Activity() {
         )
         val original = (0 until advanced.childCount).map { advanced.getChildAt(it) }
         advanced.removeAllViews()
+        val sectionBodies = linkedMapOf<String, LinearLayout>()
+        val sectionHeaders = linkedMapOf<String, Button>()
         fun section(name: String): LinearLayout {
+            sectionBodies[name]?.let { return it }
             val body = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 visibility = android.view.View.GONE
@@ -950,10 +953,15 @@ class MainActivity : Activity() {
             advanced.addView(header, LinearLayout.LayoutParams(-1, -2))
             styleButton(header, accent)
             advanced.addView(body, LinearLayout.LayoutParams(-1, -2))
+            sectionBodies[name] = body
+            sectionHeaders[name] = header
             header.setOnClickListener {
                 val show = body.visibility != android.view.View.VISIBLE
-                body.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
-                header.text = if (show) "$name  ▴" else "$name  ▾"
+                sectionBodies.forEach { (key, other) ->
+                    val opened = show && key == name
+                    other.visibility = if (opened) android.view.View.VISIBLE else android.view.View.GONE
+                    sectionHeaders[key]?.text = if (opened) "$key  ▴" else "$key  ▾"
+                }
             }
             return body
         }
@@ -971,17 +979,31 @@ class MainActivity : Activity() {
         val settings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val topViews = (0 until content.childCount).map { content.getChildAt(it) }
         content.removeAllViews()
+        // Status remains visible on every page; a settings action must not
+        // report its result to a hidden TextView on another tab.
+        root.addView(status, 2, LinearLayout.LayoutParams(-1, -2))
+        status.textSize = 13f
+        status.maxLines = 4
+        status.setPadding(dp(12), dp(6), dp(12), dp(6))
+        status.background = shape(surface)
         for (child in topViews) {
+            if (child === status) continue
             val text = (child as? TextView)?.text?.toString().orEmpty()
             val page = when {
                 child === operatorLiveText || text.startsWith("ЖИВОЙ ЖУРНАЛ") ||
                     text.contains("МИНИ-ЖУРНАЛ") -> journal
-                child === cloudStatus || child === status || text.startsWith("AI Remote Control v") ||
-                    text == "ВОЙТИ ЧЕРЕЗ CHATGPT" || text == "ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ" ||
-                    text.startsWith("Лабораторная диагностика") || text.startsWith("Тест сначала") -> dashboard
+                child === cloudStatus || text.startsWith("AI Remote Control v") ||
+                    text.startsWith("Лабораторная диагностика") -> dashboard
+                text.startsWith("Тест сначала") -> null // Description is in the lab itself.
+                text == "ВОЙТИ ЧЕРЕЗ CHATGPT" ||
+                    text == "ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ" ||
+                    text == "АНАЛИЗ ИГРЫ В CHATGPT — ТЕСТ" -> section("Облачный интеллект")
+                text == "НАЧАТЬ ЗАХВАТ ЭКРАНА" -> section("Журнал и экран")
+                text.startsWith("1WIN — ") -> section("Параметры стола")
+                text.startsWith("ВКЛЮЧИТЬ АВТОНОМНОГО") -> section("Разрешения и защита")
                 else -> settings
             }
-            page.addView(child)
+            page?.addView(child)
         }
         advancedToggle.visibility = android.view.View.GONE
         advanced.visibility = android.view.View.VISIBLE
@@ -1013,7 +1035,10 @@ class MainActivity : Activity() {
         root.addView(nav, LinearLayout.LayoutParams(-1, -2))
         dashboard.childrenForCode102().filterIsInstance<Button>()
             .firstOrNull { it.text.toString().startsWith("Лабораторная диагностика") }
-            ?.let { styleButton(it, accent) }
+            ?.let {
+                it.text = "Запустить диагностику"
+                styleButton(it, accent)
+            }
         showPage(0)
     }
 
