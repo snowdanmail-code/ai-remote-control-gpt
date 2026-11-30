@@ -42,6 +42,7 @@ class T051ActionLabActivity : Activity() {
     private fun traceInput(message: String) {
         if (!batchRunning || inputTrace.size >= 40) return
         inputTrace.add(message)
+        android.util.Log.i("Code104Lab", message)
     }
 
     private fun traceTouch(source: String, event: android.view.MotionEvent) {
