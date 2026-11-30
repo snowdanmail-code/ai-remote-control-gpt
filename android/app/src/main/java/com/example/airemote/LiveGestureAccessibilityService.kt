@@ -995,6 +995,12 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun stopFromFloatingControl() {
+        OperatorStopStore.stop(applicationContext)
+        stopService(Intent(this, CaptureService::class.java))
+        LiveForegroundProbe.invalidate()
+    }
+
     private fun installMovableStop() {
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val density = resources.displayMetrics.density
@@ -1028,11 +1034,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 cornerRadius = (28 * density)
             }
             contentDescription = "Аварийный STOP. Нажмите для остановки. Удерживайте для перемещения."
-            setOnClickListener {
-                OperatorStopStore.stop(applicationContext)
-                stopService(Intent(this@LiveGestureAccessibilityService, CaptureService::class.java))
-                LiveForegroundProbe.invalidate()
-            }
+            setOnClickListener { stopFromFloatingControl() }
         }
         var downX = 0f
         var downY = 0f
