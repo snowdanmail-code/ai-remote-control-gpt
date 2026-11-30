@@ -40,7 +40,9 @@ class T052PassiveLobbySourceTests(unittest.TestCase):
             "1WIN — РЕЗУЛЬТАТ OCR СТОЛОВ",
             "1WIN — ОСТАНОВИТЬ OCR СТОЛОВ"
         ):
-            self.assertGreaterEqual(src.count(title), 2)
+            self.assertEqual(src.count('button("' + title + '")'), 1)
+        self.assertIn('advanced.addView(control)', src)
+        self.assertIn('"Стол и лимиты"', src)
 
 if __name__ == "__main__":
     unittest.main()
