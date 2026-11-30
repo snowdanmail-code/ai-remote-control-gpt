@@ -339,7 +339,7 @@ class T051ActionLabActivity : Activity() {
         }
     }
 
-    private fun startScenario(scenario: T051LabScenario) {
+    internal fun startScenario(scenario: T051LabScenario) {
         if (!OperatorStopStore.isStopped(this)) {
             status.text = "ЗАПРЕЩЕНО: сначала включите STOP в главном окне."
             return

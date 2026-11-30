@@ -206,7 +206,49 @@ class Code104LabDeviceTest {
         assertTrue("Clean test installation must have STOP enabled", OperatorStopStore.isStopped(context))
         assertTrue("Screen capture must be off", !FrameStore.isCapturing)
         assertCompactConsole()
-        withReboundAccessibility(context) { assertLabScenarios(context) }
+        withReboundAccessibility(context) {
+            assertLabScenarios(context)
+            if (InstrumentationRegistry.getArguments().getString("snowdenEndurance") == "true") {
+                testRepeatedNativeTouches(context)
+                check(context.getSharedPreferences("snowden_training", Context.MODE_PRIVATE).edit()
+                    .putLong("hands", 17).putLong("chips", 129).commit())
+            }
+        }
+    }
+
+    private fun testRepeatedNativeTouches(context: Context) {
+        val intent = Intent(context, T051ActionLabActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent) as T051ActionLabActivity
+        try {
+            assertTrue("The isolated test window must have focus", await(10_000L) {
+                var focused = false
+                instrumentation.runOnMainSync { focused = activity.hasWindowFocus() }
+                focused
+            })
+            repeat(1_000) { index ->
+                instrumentation.runOnMainSync { activity.startScenario(T051LabScenario.CHECK_OK) }
+                val machine = T051LabSession.machine
+                val token = machine.currentToken()
+                val done = await(5_000L) {
+                    val report = machine.report()
+                    report.token != token ||
+                        report.phase in setOf(T051LabPhase.CONFIRMED, T051LabPhase.FAILED,
+                            T051LabPhase.TIMED_OUT, T051LabPhase.STOPPED)
+                }
+                val report = machine.report()
+                assertTrue("Native touch ${index + 1}: ${report.phase}, ${report.reason}",
+                    done && report.token == token && report.phase == T051LabPhase.CONFIRMED)
+                assertTrue("Touch ${index + 1} must be submitted exactly once",
+                    report.events.count { it.startsWith("04 · Android: отправлена команда") } == 1)
+                if ((index + 1) % 100 == 0)
+                    android.util.Log.i("Code104Lab", "Native confirmed count: ${index + 1}")
+            }
+            assertTrue("STOP must remain active", OperatorStopStore.isStopped(context))
+            assertTrue("Capture must remain off", !FrameStore.isCapturing)
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
     }
 
     private fun assertLabScenarios(context: Context) {
