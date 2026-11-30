@@ -33,7 +33,10 @@ class IdentityNetworkRegression(unittest.TestCase):
     def test_no_additional_buttons(self):
         main=(S/'MainActivity.kt').read_text()
         self.assertNotIn('ПРОВЕРИТЬ JWKS ОТДЕЛЬНО',main)
-        self.assertIn('primaryActions',main)
+        self.assertNotIn('val primaryActions',main)
+        self.assertIn('advanced.addView(control)',main)
+        self.assertEqual(main.count('button("ВОЙТИ ЧЕРЕЗ CHATGPT")'),1)
+        self.assertEqual(main.count('button("ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ")'),1)
     def test_workflow_yaml_no_blank_env_step(self):
         workflow=(R/'.github/workflows/android.yml').read_text()
         self.assertNotIn('        env:\n        run:',workflow)
