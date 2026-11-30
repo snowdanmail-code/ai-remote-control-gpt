@@ -5,13 +5,16 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <application android:label="AI Remote Control"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+    <application android:label="SNOWDEN AI"
+        android:icon="@drawable/ic_snowden"
+        android:theme="@style/SnowdenTheme"
         android:allowBackup="false"
         android:usesCleartextTraffic="false">
         <!-- Internal-only safe gesture test; never exported to other apps. -->
+        <activity android:name=".SnowdenTrainingActivity" android:exported="false"/>
         <activity android:name=".T051ActionLabActivity" android:exported="false"/>
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true"
+            android:theme="@style/SnowdenLaunchTheme">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

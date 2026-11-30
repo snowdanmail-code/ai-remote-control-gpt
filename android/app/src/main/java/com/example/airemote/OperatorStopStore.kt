@@ -15,6 +15,7 @@ object OperatorStopStore {
     /** commit() is synchronous: do not race an in-flight session against an asynchronous write. */
     fun stop(context: Context): Boolean {
         // Revoke dispatch authorization before any possible slow strategy work.
+        SnowdenTrainingRun.cancel()
         OnDeviceLiveActionControl.stop()
         LiveGamePermissionGate.revoke()
         LiveForegroundProbe.invalidate()

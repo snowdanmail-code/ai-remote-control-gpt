@@ -27,7 +27,10 @@ class Code103ConsoleTests(unittest.TestCase):
         self.assertIn("service.dispatchT051LabGesture(ticket, rect.centerX(), rect.centerY())", self.lab)
 
     def test_no_fake_receipt_and_stop_gates_preserved(self):
-        self.assertIn("T051LabSession.buttonPressed(applicationContext)", self.lab)
+        self.assertIn("T051LabSession.receiveTargetTouch(applicationContext, event)", self.lab)
+        session = (KOTLIN / "T051LabSession.kt").read_text()
+        self.assertIn("event.downTime == receivedDownTime", session)
+        self.assertIn("MotionEvent.ACTION_UP", session)
         self.assertNotIn("checkTarget.performClick()", self.lab)
         self.assertIn("OperatorStopStore.isStopped(this)", self.lab)
         self.assertIn("FrameStore.isCapturing", self.lab)

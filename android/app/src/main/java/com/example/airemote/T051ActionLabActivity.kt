@@ -33,6 +33,8 @@ class T051ActionLabActivity : Activity() {
     private val batchReports = mutableListOf<T051LabReport>()
     private var batchRunning = false
     private var batchIndex = 0
+    private var batchStartedAtMs = 0L
+    private var batchElapsedMs = 0L
     private var batchToken = -1L
     private var batchOutcome = "NOT_RUN"
     private var pendingExport: String? = null
@@ -145,12 +147,14 @@ class T051ActionLabActivity : Activity() {
                 cornerRadius = 12f * resources.displayMetrics.density
             }
             setOnTouchListener { _, event ->
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                    parent.requestDisallowInterceptTouchEvent(true)
+                }
                 traceTouch("target", event)
-                false // Observe only: preserve native click handling.
-            }
-            setOnClickListener {
-                val accepted = T051LabSession.buttonPressed(applicationContext)
-                traceInput("target click accepted=$accepted")
+                if (T051LabSession.receiveTargetTouch(applicationContext, event)) {
+                    traceInput("target native receipt accepted=true")
+                }
+                true
             }
         }
         root.addView(checkTarget, LinearLayout.LayoutParams(
@@ -169,7 +173,6 @@ class T051ActionLabActivity : Activity() {
         }
         button("STOP — остановить") {
             OperatorStopStore.stop(applicationContext)
-            T051LabSession.machine.stop()
         }
         button("Сохранить отчёт (JSON)") { exportBatch() }
         heading("Результаты · локальные проверки без сети и внешних приложений", 13f)
@@ -195,6 +198,7 @@ class T051ActionLabActivity : Activity() {
         }
         batchReports.clear()
         inputTraceReports.clear()
+        batchStartedAtMs = SystemClock.elapsedRealtime()
         batchRunning = true
         batchOutcome = "RUNNING"
         batchButton.isEnabled = false
@@ -213,6 +217,7 @@ class T051ActionLabActivity : Activity() {
     private fun finishBatch(outcome: String) {
         batchRunning = false
         batchOutcome = outcome
+        batchElapsedMs = SystemClock.elapsedRealtime() - batchStartedAtMs
         batchButton.isEnabled = true
         batchStatus.text = "Результат: $outcome · завершено ${batchReports.size}/${batchScenarios.size}"
     }
@@ -262,6 +267,9 @@ class T051ActionLabActivity : Activity() {
             .put("schema", "snowden.lab.batch.v2")
             .put("scope", "synthetic_local_only_no_cloud_no_external_apps")
             .put("outcome", batchOutcome)
+            .put("duration_ms", batchElapsedMs)
+            .put("android_api", android.os.Build.VERSION.SDK_INT)
+            .put("app_version", packageManager.getPackageInfo(packageName, 0).versionName)
             .put("expected_count", batchScenarios.size)
             .put("results", results).toString(2)
         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {

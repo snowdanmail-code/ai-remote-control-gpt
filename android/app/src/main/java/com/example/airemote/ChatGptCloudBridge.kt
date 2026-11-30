@@ -662,6 +662,7 @@ object ChatGptCloudBridge {
      * and a typed decision. This never dispatches an Android gesture.
      */
     private fun requestModelText(context: Context, prompt: String,
+                                 stillNeeded: () -> Boolean = { true },
                                  completed: (CloudTextReply?, String?) -> Unit): Boolean {
         appContext = context.applicationContext
         if (prompt.isBlank() || prompt.length > 1600) {
@@ -676,18 +677,21 @@ object ChatGptCloudBridge {
         val startedAt = SystemClock.elapsedRealtime()
         Thread({
             var phase = ChatGptCloudStep.SESSION
-            cloudDiagnostic(generation, "CLOUD_SESSION: проверяется сеанс")
             try {
+                if (!stillNeeded()) return@Thread
+                cloudDiagnostic(generation, "CLOUD_SESSION: проверяется сеанс")
                 val bearer = validAccessToken(context) {
                     phase = ChatGptCloudStep.REFRESH
                     cloudDiagnostic(generation, "AUTH_REFRESH: обновление сеанса")
                 }
                 check(generation == operations.generation()) { "Session changed" }
+                if (!stillNeeded()) return@Thread
                 val tokenReadyAt = SystemClock.elapsedRealtime()
                 phase = ChatGptCloudStep.MODELS
                 cloudDiagnostic(generation, "CLOUD_MODELS: загрузка моделей")
                 lastModelsUsedDoh = false
                 val slug = chooseModel(getJson("https://api.openai.com/v1/models", bearer))
+                if (!stillNeeded()) return@Thread
                 val modelReadyAt = SystemClock.elapsedRealtime()
                 phase = ChatGptCloudStep.RESPONSES
                 cloudDiagnostic(generation, "CLOUD_RESPONSE: ожидается завершённый ответ")
@@ -736,6 +740,17 @@ object ChatGptCloudBridge {
             }
         }, "chatgpt-inference").start()
         return true
+    }
+
+    internal fun askTrainingDecision(context: Context, prompt: String, stillNeeded: () -> Boolean,
+                                     report: (String?, String?) -> Unit) {
+        if (!planUsageAuthorized(context)) {
+            report(null, "Подключите ChatGPT и разрешите учебные запросы в настройках.")
+            return
+        }
+        requestModelText(context, prompt, stillNeeded) { reply, error ->
+            report(reply?.text, error)
+        }
     }
 
     /** Manual cloud advisor test. The response remains display-only. */

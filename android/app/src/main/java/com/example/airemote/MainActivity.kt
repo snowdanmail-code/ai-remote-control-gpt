@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private val engineeringExportRequest = 506
     private val playerEngineeringExportRequest = 507
     private lateinit var cloudStatus: TextView
+    private lateinit var snowdenCore: SnowdenCoreView
     private val cloudControls = mutableListOf<Button>()
     private val cloudHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var wasAuthorizing = false
@@ -53,6 +54,15 @@ class MainActivity : Activity() {
                     live.recent.joinToString("\n")
                 if (operatorLiveText.text.toString() != message)
                     operatorLiveText.text = message
+            }
+            if (::snowdenCore.isInitialized && snowdenCore.isShown) {
+                snowdenCore.state = when {
+                    OperatorStopStore.isStopped(this@MainActivity) -> SnowdenCoreView.State.STOPPED
+                    ChatGptCloudBridge.isBusy() -> SnowdenCoreView.State.WORKING
+                    cloudStatus.text.toString().contains("облачный ИИ разрешён") ->
+                        SnowdenCoreView.State.READY
+                    else -> SnowdenCoreView.State.OFFLINE
+                }
             }
             wasAuthorizing = authorizing
             cloudHandler.postDelayed(this, 400)
@@ -857,6 +867,7 @@ class MainActivity : Activity() {
         styleButton(stop, Color.rgb(166, 37, 48))
         stop.text = "STOP  ·  Прекратить все действия"
         stop.textSize = 16f
+        stop.setBackgroundResource(R.drawable.snowden_stop)
         cloudStatus.background = shape(surface)
         cloudStatus.setPadding(dp(14), dp(14), dp(14), dp(14))
         operatorLiveText.background = shape(surface)
@@ -961,6 +972,18 @@ class MainActivity : Activity() {
             }
             page?.addView(child)
         }
+        snowdenCore = SnowdenCoreView(this)
+        dashboard.addView(snowdenCore, 0, LinearLayout.LayoutParams(-1, dp(235)).apply {
+            bottomMargin = dp(12)
+        })
+        val training = Button(this).apply {
+            text = "Начать учебную сессию"
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, SnowdenTrainingActivity::class.java))
+            }
+        }
+        dashboard.addView(training, LinearLayout.LayoutParams(-1, -2))
+        styleButton(training, accent)
         advanced.visibility = android.view.View.VISIBLE
         val pages = listOf(dashboard, journal, settings)
         pages.forEach { content.addView(it, LinearLayout.LayoutParams(-1, -2)) }
@@ -985,6 +1008,12 @@ class MainActivity : Activity() {
                 b.isSelected = i == index
             }
             (content.parent as? ScrollView)?.scrollTo(0, 0)
+            val selected = pages[index]
+            selected.animate().cancel()
+            if (selected.isLaidOut && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                selected.alpha = 0.78f
+                selected.animate().alpha(1f).setDuration(150L).start()
+            } else selected.alpha = 1f
         }
         navButtons.forEachIndexed { i, b -> b.setOnClickListener { showPage(i) } }
         root.addView(nav, LinearLayout.LayoutParams(-1, -2))

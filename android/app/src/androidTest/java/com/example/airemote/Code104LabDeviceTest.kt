@@ -1,8 +1,12 @@
 package com.example.airemote
 
 import android.app.Activity
+import android.app.UiAutomation
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -123,13 +127,44 @@ class Code104LabDeviceTest {
         instrumentation.waitForIdleSync()
     }
 
+    private fun withReboundAccessibility(context: Context, run: () -> Unit) {
+        val key = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        val enabledKey = Settings.Secure.ACCESSIBILITY_ENABLED
+        val resolver = context.contentResolver
+        val component = ComponentName(context, LiveGestureAccessibilityService::class.java)
+        val old = Settings.Secure.getString(resolver, key)
+        val oldEnabled = Settings.Secure.getInt(resolver, enabledKey, 0)
+        val other = old.orEmpty().split(':').filter {
+            it.isNotBlank() && ComponentName.unflattenFromString(it) != component
+        }
+        val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        automation.adoptShellPermissionIdentity(android.Manifest.permission.WRITE_SECURE_SETTINGS)
+        try {
+            // Instrumentation force-stops the target process before the test starts.
+            // Toggle the service after that stop so Android binds this process again.
+            check(Settings.Secure.putString(resolver, key, other.joinToString(":")))
+            check(await(10_000) { LiveForegroundProbe.activeService() == null })
+            check(Settings.Secure.putString(resolver, key, (other + component.flattenToString()).joinToString(":")))
+            check(Settings.Secure.putInt(resolver, enabledKey, 1))
+            assertTrue("Android did not bind the enabled accessibility service",
+                await(20_000) { LiveForegroundProbe.activeService() != null })
+            run()
+        } finally {
+            Settings.Secure.putString(resolver, key, old)
+            Settings.Secure.putInt(resolver, enabledKey, oldEnabled)
+            automation.dropShellPermissionIdentity()
+        }
+    }
+
     @Test fun threeIsolatedScenariosMustPassOnAndroid() {
         val context = instrumentation.targetContext
         assertTrue("Clean test installation must have STOP enabled", OperatorStopStore.isStopped(context))
         assertTrue("Screen capture must be off", !FrameStore.isCapturing)
         assertCompactConsole()
-        assertTrue("CI must enable the existing accessibility service on its emulator",
-            await(15000) { LiveForegroundProbe.activeService() != null })
+        withReboundAccessibility(context) { assertLabScenarios(context) }
+    }
+
+    private fun assertLabScenarios(context: Context) {
         val intent = Intent(context, T051ActionLabActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra("AUTO_LAB_BATCH", true)

@@ -269,16 +269,19 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 return@post
             }
             // The persistent STOP overlay must not intercept the lab target.
-            val stopArea = params
-            if (stopOverlay != null && stopArea != null &&
-                x in stopArea.x until (stopArea.x + stopArea.width) &&
-                y in stopArea.y until (stopArea.y + stopArea.height)) {
+            val overlay = stopOverlay
+            val overlayLocation = IntArray(2)
+            overlay?.getLocationOnScreen(overlayLocation)
+            if (overlay?.isShown == true &&
+                x in overlayLocation[0] until (overlayLocation[0] + overlay.width) &&
+                y in overlayLocation[1] until (overlayLocation[1] + overlay.height)) {
                 T051LabSession.machine.reject(ticket, "INVALID_TARGET")
                 return@post
             }
             val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, 75L)).build()
+            T051LabSession.markPlatformDispatch(ticket)
             val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     result(true) // Test button still must produce its own receipt.
