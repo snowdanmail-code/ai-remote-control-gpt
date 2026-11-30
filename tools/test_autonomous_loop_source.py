@@ -52,6 +52,11 @@ class TestAutonomousBridge(unittest.TestCase):
         self.assertIn('android.permission.INTERNET', (BASE/'android/app/src/main/AndroidManifest.xml').read_text())
         self.assertNotIn('api.openai.com', self.android)
     def test_operator_diagnostic(self):
-        self.assertIn('ПРОВЕРИТЬ ГОТОВНОСТЬ АВТО-РЕЖИМА',self.activity)
+        self.assertNotIn('button("ПРОВЕРИТЬ ГОТОВНОСТЬ АВТО-РЕЖИМА")',self.activity)
+        diagnostic=self.activity.split('button("ПОКАЗАТЬ РАЗРЕШЕНИЯ И АВТО-РЕЖИМ")')[1].split('button("')[0]
+        self.assertIn('OnDeviceAutonomousRuntime.readiness(this@MainActivity)', diagnostic)
+        self.assertIn('OnDeviceAutonomousRuntime.status().explanation', diagnostic)
+        self.assertIn('LiveGamePermissionGate.permitted()', diagnostic)
+        self.assertIn('LiveForegroundProbe.connected()', diagnostic)
 
 if __name__=='__main__': unittest.main()
