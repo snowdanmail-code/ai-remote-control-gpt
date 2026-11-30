@@ -151,7 +151,10 @@ class Code104LabDeviceTest {
             } finally {
                 instrumentation.removeMonitor(trainingMonitor)
             }
-            navigate(activity, "STOP  ·  Прекратить все действия")
+            val stop = "STOP  ·  Прекратить все действия"
+            assertTrue("The main console did not regain focus after exiting training",
+                await(10_000L) { buttonLabels(activity).contains(stop) })
+            navigate(activity, stop)
             assertTrue("STOP must remain persisted", OperatorStopStore.isStopped(context))
             assertTrue("Capture must remain disabled", !FrameStore.isCapturing)
             android.util.Log.i("Code104Lab", "Console: home, six categories, single expanded section, journal toggle and STOP verified")
