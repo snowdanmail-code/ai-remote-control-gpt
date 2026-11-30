@@ -175,6 +175,52 @@ jobs:
           cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/AI-Remote-Control-GPT-Operator-Console-Code104.apk
           cd artifacts
           sha256sum AI-Remote-Control-GPT-Operator-Console-Code104.apk > AI-Remote-Control-GPT-Operator-Console-Code104.apk.sha256
+      - name: Build instrumentation APK with the same signing identity
+        working-directory: android
+        env:
+          AI_REMOTE_SIGNING_STORE_PASSWORD: ${{ secrets.EXISTING_APK_STORE_PASSWORD }}
+          AI_REMOTE_SIGNING_KEY_ALIAS: ${{ secrets.EXISTING_APK_KEY_ALIAS }}
+          AI_REMOTE_SIGNING_KEY_PASSWORD: ${{ secrets.EXISTING_APK_KEY_PASSWORD }}
+        run: gradle --no-daemon :app:assembleDebugAndroidTest
+      - name: Require emulator hardware acceleration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm || { echo 'BLOCKED_KVM_MISSING'; exit 1; }
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -w /dev/kvm
+      - name: Android 16 isolated lab execution gate (real system gestures)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          disk-size: 3072M
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            set -euo pipefail
+            test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = '36'
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell settings put secure enabled_accessibility_services com.example.airemote.dev/com.example.airemote.LiveGestureAccessibilityService
+            adb shell settings put secure accessibility_enabled 1
+            adb shell am start -W -n com.example.airemote.dev/com.example.airemote.MainActivity
+            adb shell am instrument -w -r -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/Code104-device-test.log
+            adb logcat -d -s Code104Lab:I > artifacts/Code104-device-input.log || true
+            grep -F 'OK (1 test)' artifacts/Code104-device-test.log
+            ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' artifacts/Code104-device-test.log
+      - name: Preserve Android execution evidence even if failed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: code104-device-test-evidence
+          if-no-files-found: warn
+          path: artifacts/Code104-device-*.log
       - name: Publish verified Samsung candidate (not production-ready)
         uses: actions/upload-artifact@v4
         with:
@@ -185,6 +231,7 @@ jobs:
             artifacts/AI-Remote-Control-GPT-Operator-Console-Code104.apk
             artifacts/AI-Remote-Control-GPT-Operator-Console-Code104.apk.sha256
             artifacts/Code104-upgrade-verification.json
+            artifacts/Code104-device-test.log
       - name: Erase private signing key
         if: always()
         shell: bash
