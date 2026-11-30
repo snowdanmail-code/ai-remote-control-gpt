@@ -79,18 +79,33 @@ class T051ActionLabActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(root) }
         setContentView(scroll)
         scroll.requestApplyInsets()
+        scroll.setBackgroundColor(Color.rgb(10, 17, 27))
         fun heading(message: String, size: Float) {
             root.addView(TextView(this).apply {
                 text = message
                 textSize = size
-                setTextColor(Color.rgb(20, 45, 71))
+                setTextColor(Color.rgb(222, 234, 246))
                 setPadding(0, 6, 0, 8)
             })
         }
         fun button(text: String, click: () -> Unit): Button {
-            val b = Button(this).apply { this.text = text; setOnClickListener { click() } }
+            val b = Button(this).apply {
+                this.text = text
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                backgroundTintList = null
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.rgb(27, 43, 62))
+                    cornerRadius = 12f * resources.displayMetrics.density
+                }
+                minHeight = (52f * resources.displayMetrics.density).toInt()
+                setOnClickListener { click() }
+            }
             root.addView(b, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = (4f * resources.displayMetrics.density).toInt()
+                    bottomMargin = (4f * resources.displayMetrics.density).toInt()
+                })
             return b
         }
         heading("ЛАБОРАТОРИЯ T051 · тест действий ИИ", 19f)
@@ -99,12 +114,13 @@ class T051ActionLabActivity : Activity() {
             "Никаких ставок, 1win и сетевых запросов GPT.", 14f)
         status = TextView(this).apply {
             textSize = 14f
-            setTextColor(Color.rgb(170, 45, 25))
+            setTextColor(Color.rgb(252, 166, 160))
             root.addView(this)
         }
         batchButton = button("Все 3 лабораторных теста · один запуск") { startBatch() }
         batchStatus = TextView(this).apply {
             textSize = 15f
+            setTextColor(Color.rgb(142, 204, 245))
             text = "Проверка ещё не запущена"
             root.addView(this)
         }
@@ -140,7 +156,7 @@ class T051ActionLabActivity : Activity() {
         output = TextView(this).apply {
             textSize = 13f
             typeface = android.graphics.Typeface.MONOSPACE
-            setTextColor(Color.rgb(40, 46, 54))
+            setTextColor(Color.rgb(175, 198, 220))
             setPadding(6, 12, 6, 20)
             text = "Нажмите тест. События будут появляться здесь."
             root.addView(this)
@@ -287,7 +303,12 @@ class T051ActionLabActivity : Activity() {
         T051LabSession.onVisible()
         handler.removeCallbacks(refresh)
         handler.post(refresh)
-        if (!autoStartConsumed && intent.getBooleanExtra("AUTO_LAB_BATCH", false)) {
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !autoStartConsumed && ::checkTarget.isInitialized &&
+            intent.getBooleanExtra("AUTO_LAB_BATCH", false)) {
             autoStartConsumed = true
             checkTarget.post { if (hasWindowFocus() && !isFinishing) startBatch() }
         }
