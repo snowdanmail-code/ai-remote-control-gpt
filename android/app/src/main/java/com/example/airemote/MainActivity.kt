@@ -127,27 +127,15 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             visibility = android.view.View.GONE
         }
-        val primaryActions = setOf(
-            "ВОЙТИ ЧЕРЕЗ CHATGPT",
-            "ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ",
-            "АНАЛИЗ ИГРЫ В CHATGPT — ТЕСТ",
-            "НАЧАТЬ ЗАХВАТ ЭКРАНА",
-            "ВКЛЮЧИТЬ АВТОНОМНОГО ИИ-ИГРОКА (ПРОВЕРЕННЫЕ ХОДЫ)",
-            "1WIN — АВТОВЫБОР СТОЛА ПО ЛИМИТАМ",
-            "1WIN — ТОЛЬКО OCR СТОЛОВ (БЕЗ НАЖАТИЙ)",
-            "1WIN — РЕЗУЛЬТАТ OCR СТОЛОВ",
-            "1WIN — ОСТАНОВИТЬ OCR СТОЛОВ"
-        )
         fun label(text: String) {
             val target = if (text.startsWith("AI Remote Control v")) content else advanced
             target.addView(TextView(this).apply { this.text = text; textSize = 16f })
         }
         fun button(text: String, action: () -> Unit) {
-            val target = if (text in primaryActions) content else advanced
             val control = Button(this).apply { this.text = text; setOnClickListener { action() } }
-            if (text in setOf("ВОЙТИ ЧЕРЕЗ CHATGPT", "ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ", "СПРОСИТЬ ОБЛАЧНОГО ИИ — ТЕСТ",
-                "АНАЛИЗ ИГРЫ В CHATGPT — ТЕСТ")) cloudControls.add(control)
-            target.addView(control)
+            if (text in setOf("ВОЙТИ ЧЕРЕЗ CHATGPT", "ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ",
+                "ТЕСТ РЕШЕНИЯ CHATGPT НА УЧЕБНОЙ РАЗДАЧЕ")) cloudControls.add(control)
+            advanced.addView(control)
         }
         advanced.addView(arm, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -187,42 +175,6 @@ class MainActivity : Activity() {
             ChatGptCloudBridge.testDecisionContract(this@MainActivity) { message ->
                 runOnUiThread { cloudStatus.text = message }
             }
-        }
-        button("АНАЛИЗ ИГРЫ В CHATGPT — ТЕСТ") {
-            // Only the operator can request the latest sanitized context.
-            // No live control or automatic inference uses this answer.
-            if (OperatorStopStore.isStopped(this@MainActivity)) {
-                cloudStatus.text = "STOP: сначала разрешите новую сессию"
-            } else if (!ChatGptCloudBridge.connected(this@MainActivity)) {
-                cloudStatus.text = "Нет проверенного доступа к модели; проверьте ChatGPT."
-            } else {
-                val packet = OnDevicePlayerContextBuffer.memory.latest()
-                val prompt = packet?.advisorPrompt(SystemClock.elapsedRealtime())
-                if (prompt == null || prompt.length > 1600) {
-                    cloudStatus.text = "Нет недавнего кадра. Включите захват и откройте стол."
-                } else {
-                    cloudStatus.text = "Передаю в ИИ структурированный контекст без скриншота…"
-                    ChatGptCloudBridge.askPrompt(this@MainActivity, prompt) { message ->
-                        runOnUiThread { cloudStatus.text = message }
-                    }
-                }
-            }
-        }
-        label("Тест общения: введи вопрос ИИ. Не отправляй пароли, личные данные или имена игроков.")
-        val cloudQuestion = EditText(this).apply {
-            hint = "Например: как оценить pot odds в Texas Hold'em?"
-            setText("Объясни в двух предложениях, как вычисляются pot odds в Texas Hold'em.")
-            filters = arrayOf(android.text.InputFilter.LengthFilter(1600))
-            advanced.addView(this)
-        }
-        button("СПРОСИТЬ ОБЛАЧНОГО ИИ — ТЕСТ") {
-            cloudStatus.text = "Ожидаю ответ облачной модели…"
-            ChatGptCloudBridge.askPrompt(this@MainActivity, cloudQuestion.text.toString()) { message ->
-                runOnUiThread { cloudStatus.text = message }
-            }
-        }
-        button("СОСТОЯНИЕ CHATGPT") {
-            cloudStatus.text = ChatGptCloudBridge.statusDetail(this@MainActivity)
         }
         button("ВЫЙТИ ИЗ CHATGPT") {
             cloudStatus.text = "Отзываю сеанс…"
@@ -771,12 +723,8 @@ class MainActivity : Activity() {
                 "Accessibility: ${LiveForegroundProbe.connected()}. " +
                 "Захват: ${FrameStore.isCapturing}. " +
                 "AUTO: ${OnDeviceAutonomousRuntime.status().state}. " +
+                OnDeviceAutonomousRuntime.status().explanation + " " +
                 OnDeviceAutonomousRuntime.readiness(this@MainActivity)
-        }
-        button("ПРОВЕРИТЬ ГОТОВНОСТЬ АВТО-РЕЖИМА") {
-            val state = OnDeviceAutonomousRuntime.status()
-            status.text = "AUTO: ${state.state} — ${state.explanation}. " +
-                "Готовность: ${OnDeviceAutonomousRuntime.readiness(this@MainActivity)}"
         }
         button("ВКЛЮЧИТЬ АВТОНОМНОГО ИИ-ИГРОКА (ПРОВЕРЕННЫЕ ХОДЫ)") {
             if (CaptureObservationMode.isSpectator()) {
@@ -836,24 +784,15 @@ class MainActivity : Activity() {
         result = TextView(this).apply { textSize = 15f; advanced.addView(this) }
         label("Во время наблюдения не открывайте пароли и платёжные данные. " +
             "При блокировке экрана захват может завершиться.")
-        val advancedToggle = Button(this).apply {
-            text = "НАСТРОЙКИ И ОТЧЁТ ▾"
-            setOnClickListener {
-                val show = advanced.visibility != android.view.View.VISIBLE
-                advanced.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
-                text = if (show) "СКРЫТЬ НАСТРОЙКИ ▴" else "НАСТРОЙКИ И ОТЧЁТ ▾"
-            }
-        }
-        content.addView(advancedToggle)
         content.addView(advanced)
-        applyOperatorConsoleTheme(root, stop, laboratoryCaption, content, advanced, advancedToggle)
+        applyOperatorConsoleTheme(root, stop, laboratoryCaption, content, advanced)
         updateArmStatus()
     }
 
-    // Code 102 presentation only: retain the original Views and their listeners.
+    // Operator console: single settings hierarchy; no obsolete duplicate controls.
     private fun applyOperatorConsoleTheme(
         root: LinearLayout, stop: Button, caption: TextView, content: LinearLayout,
-        advanced: LinearLayout, advancedToggle: Button
+        advanced: LinearLayout
     ) {
         val ink = Color.rgb(228, 237, 248)
         val muted = Color.rgb(158, 178, 199)
@@ -918,7 +857,6 @@ class MainActivity : Activity() {
         styleButton(stop, Color.rgb(166, 37, 48))
         stop.text = "STOP  ·  Прекратить все действия"
         stop.textSize = 16f
-        styleButton(advancedToggle, accent)
         cloudStatus.background = shape(surface)
         cloudStatus.setPadding(dp(14), dp(14), dp(14), dp(14))
         operatorLiveText.background = shape(surface)
@@ -927,15 +865,17 @@ class MainActivity : Activity() {
         // Break the old long settings list into collapsible sections, without
         // recreating any input or altering its state / callback.
         val markers = linkedMapOf(
-            "ОБЛАЧНЫЙ ИИ / CHATGPT" to "Облачный интеллект",
-            "Режим по умолчанию" to "Захват и распознавание",
-            "1WIN — КЭШ-ИГРЫ:" to "Параметры стола",
-            "ТЗ №044" to "Посадка · диагностика",
-            "1WIN — ВЫХОД," to "Выход · диагностика",
-            "ТЗ №045" to "Память и наблюдения",
-            "ИИ-ИГРОК — ДИАГНОСТИКА ГОТОВНОСТИ" to "Отчёты и качество",
-            "AUTO: режим" to "Разрешения и защита",
-            "Диагностика ошибок:" to "Журнал и экран"
+            "ОБЛАЧНЫЙ ИИ / CHATGPT" to "ChatGPT",
+            "Режим по умолчанию" to "Захват и OCR",
+            "1WIN — КЭШ-ИГРЫ:" to "Стол и лимиты",
+            "ТЗ №044" to "Стол и лимиты",
+            "1WIN — ВЫХОД," to "Стол и лимиты",
+            "ТЗ №045" to "Память и распознавание",
+            "ИИ-ИГРОК — ДИАГНОСТИКА ГОТОВНОСТИ" to "Отчёты",
+            "AUTO: режим" to "Сессия и защита",
+            "Диагностика ошибок:" to "Отчёты",
+            "НАСТРОИТЬ СЛУЖБУ STOP" to "Сессия и защита",
+            "НАЧАТЬ ЗАХВАТ ЭКРАНА" to "Захват и OCR"
         )
         val original = (0 until advanced.childCount).map { advanced.getChildAt(it) }
         advanced.removeAllViews()
@@ -951,7 +891,8 @@ class MainActivity : Activity() {
             }
             val header = Button(this).apply { text = "$name  ▾" }
             advanced.addView(header, LinearLayout.LayoutParams(-1, -2))
-            styleButton(header, accent)
+            styleButton(header, surface)
+            header.gravity = Gravity.CENTER_VERTICAL or Gravity.START
             advanced.addView(body, LinearLayout.LayoutParams(-1, -2))
             sectionBodies[name] = body
             sectionHeaders[name] = header
@@ -965,11 +906,25 @@ class MainActivity : Activity() {
             }
             return body
         }
-        var target = section("Сессия и безопасность")
+        // Create categories in a stable, compact order independent of legacy control order.
+        listOf("Сессия и защита", "ChatGPT", "Захват и OCR", "Стол и лимиты",
+            "Память и распознавание", "Отчёты").forEach { section(it) }
+        var target = section("Сессия и защита")
         for (child in original) {
             val label = (child as? TextView)?.text?.toString().orEmpty()
             val heading = markers.entries.firstOrNull { label.startsWith(it.key) }?.value
             if (heading != null) target = section(heading)
+            // Shorten visible labels without modifying handlers or permissions.
+            if (child is Button && child !== arm) {
+                child.text = label.removePrefix("1WIN — ")
+                    .removePrefix("ИИ-ИГРОК — ")
+                    .removePrefix("НАБЛЮДАТЕЛЬ — ")
+                    .lowercase(java.util.Locale.forLanguageTag("ru"))
+                    .replaceFirstChar { it.titlecase(java.util.Locale.forLanguageTag("ru")) }
+                    .replace("chatgpt", "ChatGPT").replace("ocr", "OCR")
+                    .replace("json", "JSON").replace("stop", "STOP")
+                child.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            }
             target.addView(child)
         }
 
@@ -984,6 +939,13 @@ class MainActivity : Activity() {
         root.addView(status, 2, LinearLayout.LayoutParams(-1, -2))
         status.textSize = 13f
         status.maxLines = 4
+        status.setOnClickListener {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Состояние")
+                .setMessage(status.text)
+                .setPositiveButton("Закрыть", null)
+                .show()
+        }
         status.setPadding(dp(12), dp(6), dp(12), dp(6))
         status.background = shape(surface)
         for (child in topViews) {
@@ -995,17 +957,10 @@ class MainActivity : Activity() {
                 child === cloudStatus || text.startsWith("AI Remote Control v") ||
                     text.startsWith("Лабораторная диагностика") -> dashboard
                 text.startsWith("Тест сначала") -> null // Description is in the lab itself.
-                text == "ВОЙТИ ЧЕРЕЗ CHATGPT" ||
-                    text == "ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ" ||
-                    text == "АНАЛИЗ ИГРЫ В CHATGPT — ТЕСТ" -> section("Облачный интеллект")
-                text == "НАЧАТЬ ЗАХВАТ ЭКРАНА" -> section("Журнал и экран")
-                text.startsWith("1WIN — ") -> section("Параметры стола")
-                text.startsWith("ВКЛЮЧИТЬ АВТОНОМНОГО") -> section("Разрешения и защита")
                 else -> settings
             }
             page?.addView(child)
         }
-        advancedToggle.visibility = android.view.View.GONE
         advanced.visibility = android.view.View.VISIBLE
         val pages = listOf(dashboard, journal, settings)
         pages.forEach { content.addView(it, LinearLayout.LayoutParams(-1, -2)) }
