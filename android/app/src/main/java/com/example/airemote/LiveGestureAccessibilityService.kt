@@ -1002,60 +1002,86 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         val h = resources.displayMetrics.heightPixels
         val size = (55 * density).toInt()
         val margin = (10 * density).toInt()
+        val top = (34 * density).toInt().coerceAtMost((h - size).coerceAtLeast(0))
+        val maxX = (w - size - margin).coerceAtLeast(0)
+        val maxY = (h - size - margin).coerceAtLeast(top)
+        val prefs = getSharedPreferences("operator_stop_overlay", Context.MODE_PRIVATE)
         val layout = WindowManager.LayoutParams(size, size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (w - size - margin).coerceAtLeast(margin)
-            y = (h * 0.30).toInt() // below status icons, away from lower game controls
+            x = (prefs.getFloat("x_fraction", 1f).coerceIn(0f, 1f) * maxX).toInt()
+            y = top + (prefs.getFloat("y_fraction", 0f).coerceIn(0f, 1f) * (maxY - top)).toInt()
             title = "AI Remote Control STOP"
         }
         val view = TextView(this).apply {
             text = "STOP"
-            textSize = 12f
+            textSize = 13f
             gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
-                setColor(Color.rgb(170, 22, 22))
+                setColor(Color.rgb(165, 35, 46))
+                setStroke((2 * density).toInt().coerceAtLeast(1), Color.rgb(251, 160, 165))
                 cornerRadius = (28 * density)
             }
-            contentDescription = "Аварийный STOP AI Remote Control. Можно переместить."
+            contentDescription = "Аварийный STOP. Нажмите для остановки. Удерживайте для перемещения."
+            setOnClickListener {
+                OperatorStopStore.stop(applicationContext)
+                stopService(Intent(this@LiveGestureAccessibilityService, CaptureService::class.java))
+                LiveForegroundProbe.invalidate()
+            }
         }
         var downX = 0f
         var downY = 0f
         var startX = 0
         var startY = 0
+        var downAt = 0L
         var dragged = false
+        var mayDrag = true
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         view.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX; downY = event.rawY
                     startX = layout.x; startY = layout.y
+                    downAt = SystemClock.uptimeMillis()
                     dragged = false
+                    mayDrag = true
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (abs(event.rawX - downX) > 12 * density || abs(event.rawY - downY) > 12 * density)
-                        dragged = true
+                    val moved = abs(event.rawX - downX) > slop || abs(event.rawY - downY) > slop
+                    if (moved && !dragged) {
+                        if (SystemClock.uptimeMillis() - downAt < android.view.ViewConfiguration.getLongPressTimeout()) {
+                            mayDrag = false
+                        } else if (mayDrag) dragged = true
+                    }
                     if (dragged) {
-                        layout.x = (startX + (event.rawX - downX)).toInt().coerceIn(0, w - size)
-                        layout.y = (startY + (event.rawY - downY)).toInt()
-                            .coerceIn((h * 0.09).toInt(), (h * 0.87).toInt())
+                        layout.x = (startX + event.rawX - downX).toInt().coerceIn(0, maxX)
+                        layout.y = (startY + event.rawY - downY).toInt().coerceIn(top, maxY)
                         try { wm.updateViewLayout(view, layout) } catch (_: Exception) { }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!dragged) {
-                        OperatorStopStore.stop(applicationContext)
-                        stopService(Intent(this, CaptureService::class.java))
-                        LiveForegroundProbe.invalidate()
+                    if (dragged) {
+                        prefs.edit().putFloat("x_fraction", layout.x.toFloat() / maxX.coerceAtLeast(1))
+                            .putFloat("y_fraction", (layout.y - top).toFloat() / (maxY - top).coerceAtLeast(1))
+                            .apply()
+                    } else view.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (dragged) {
+                        layout.x = startX; layout.y = startY
+                        try { wm.updateViewLayout(view, layout) } catch (_: Exception) { }
                     }
                     true
                 }
-                else -> false
+                else -> true
             }
         }
         try {
@@ -1064,6 +1090,16 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
             // Notification STOP and in-app STOP remain available on restricted devices.
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        stopOverlay?.let { view ->
+            try { manager?.removeView(view) } catch (_: Exception) { }
+        }
+        stopOverlay = null
+        params = null
+        installMovableStop()
     }
 
     override fun onDestroy() {
