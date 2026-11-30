@@ -108,57 +108,49 @@ class T051ActionLabActivity : Activity() {
                 })
             return b
         }
-        heading("ЛАБОРАТОРИЯ T051 · тест действий ИИ", 19f)
-        heading("Это отдельный тестовый экран. Карты и ответ модели заданы сценарием; " +
-            "реальный Android-жест будет направлен только на кнопку ниже. " +
-            "Никаких ставок, 1win и сетевых запросов GPT.", 14f)
-        status = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.rgb(252, 166, 160))
-            root.addView(this)
-        }
-        batchButton = button("Все 3 лабораторных теста · один запуск") { startBatch() }
-        batchStatus = TextView(this).apply {
-            textSize = 15f
-            setTextColor(Color.rgb(142, 204, 245))
-            text = "Проверка ещё не запущена"
-            root.addView(this)
-        }
-        button("ТЕСТ 1 — допустимый CHECK + НАСТОЯЩЕЕ Android-касание") {
-            if (!batchRunning) startScenario(T051LabScenario.CHECK_OK)
-        }
-        button("ТЕСТ 2 — запретить недопустимый RAISE") {
-            if (!batchRunning) startScenario(T051LabScenario.RAISE_REJECTED)
-        }
-        button("ТЕСТ 3 — Android-жест без подтверждения приложения") {
-            if (!batchRunning) startScenario(T051LabScenario.MISSING_RECEIPT)
-        }
+        heading("Диагностика", 26f)
+        // Fixed-size target precedes all changing status text; its position
+        // cannot move when the result or instruction wraps to another line.
         checkTarget = Button(this).apply {
-            text = "CHECK · ЛАБОРАТОРНАЯ КНОПКА"
-            textSize = 18f
-            setBackgroundColor(Color.rgb(30, 115, 79))
+            text = "Тестовая область · не нажимать"
+            isAllCaps = false
+            textSize = 15f
             setTextColor(Color.WHITE)
-            minHeight = (72f * resources.displayMetrics.density).toInt()
+            backgroundTintList = null
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.rgb(24, 73, 69))
+                cornerRadius = 12f * resources.displayMetrics.density
+            }
             setOnClickListener {
-                val receipt = T051LabSession.buttonPressed(applicationContext)
-                if (!receipt && T051LabSession.machine.currentPhase() == T051LabPhase.IDLE)
-                    status.text = "Тест не запущен: ручное нажатие не засчитывается."
+                T051LabSession.buttonPressed(applicationContext)
             }
         }
         root.addView(checkTarget, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        button("STOP — ПРЕКРАТИТЬ ТЕСТ И ЗАПРЕТИТЬ ДЕЙСТВИЯ") {
+            ViewGroup.LayoutParams.MATCH_PARENT, (64f * resources.displayMetrics.density).toInt()))
+        status = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.rgb(252, 166, 160))
+            root.addView(this)
+        }
+        batchButton = button("Запустить диагностику") { startBatch() }
+        batchStatus = TextView(this).apply {
+            textSize = 15f
+            setTextColor(Color.rgb(142, 204, 245))
+            text = "Три проверки выполняются автоматически."
+            root.addView(this)
+        }
+        button("STOP — остановить") {
             OperatorStopStore.stop(applicationContext)
             T051LabSession.machine.stop()
         }
-        button("Экспорт единого лабораторного отчёта (JSON)") { exportBatch() }
-        button("НАЗАД К ЖУРНАЛУ") { finish() }
+        button("Сохранить отчёт (JSON)") { exportBatch() }
+        heading("Результаты · локальные проверки без сети и внешних приложений", 13f)
         output = TextView(this).apply {
             textSize = 13f
             typeface = android.graphics.Typeface.MONOSPACE
             setTextColor(Color.rgb(175, 198, 220))
             setPadding(6, 12, 6, 20)
-            text = "Нажмите тест. События будут появляться здесь."
+            text = "Здесь появятся результаты."
             root.addView(this)
         }
     }
@@ -280,8 +272,16 @@ class T051ActionLabActivity : Activity() {
         val decision = T051LabContractFixture.evaluate(now, scenario)
         if (!machine.review(ticket, decision.accepted, decision.reason)) return
         // Only our own onscreen test Button is an allowed destination.
-        val rect = Rect()
-        if (!checkTarget.isShown || !checkTarget.getGlobalVisibleRect(rect) ||
+        // Android gesture coordinates are in screen space, not root-view space.
+        // Only accept a fully visible, measured control in the focused test window.
+        val local = Rect()
+        val location = IntArray(2)
+        checkTarget.getLocationOnScreen(location)
+        val rect = Rect(location[0], location[1],
+            location[0] + checkTarget.width, location[1] + checkTarget.height)
+        if (!hasWindowFocus() || !checkTarget.isShown ||
+            !checkTarget.getLocalVisibleRect(local) ||
+            local.width() != checkTarget.width || local.height() != checkTarget.height ||
             !T051LabSession.register(ticket, rect)) {
             machine.reject(ticket, "INVALID_TARGET")
             return
@@ -310,7 +310,16 @@ class T051ActionLabActivity : Activity() {
         if (hasFocus && !autoStartConsumed && ::checkTarget.isInitialized &&
             intent.getBooleanExtra("AUTO_LAB_BATCH", false)) {
             autoStartConsumed = true
-            checkTarget.post { if (hasWindowFocus() && !isFinishing) startBatch() }
+            // Wait for the first layout with final system bar insets.
+            checkTarget.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    if (!checkTarget.isLaidOut || checkTarget.width == 0 || checkTarget.height == 0) return true
+                    checkTarget.viewTreeObserver.removeOnPreDrawListener(this)
+                    checkTarget.post { if (hasWindowFocus() && !isFinishing) startBatch() }
+                    return true
+                }
+            })
+            checkTarget.invalidate()
         }
     }
 
