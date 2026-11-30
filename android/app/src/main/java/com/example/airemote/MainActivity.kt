@@ -911,7 +911,7 @@ class MainActivity : Activity() {
         }
         content.setPadding(dp(12), dp(12), dp(12), dp(22))
         styleTree(root)
-        caption.text = "SNOWDEN AI  /  CONTROL SYSTEM\nРазработано в лаборатории Сноудена"
+        caption.text = "SNOWDEN AI  /  CONTROL SYSTEM\n" + caption.text
         caption.setTextColor(muted)
         caption.textSize = 13f
         caption.setPadding(dp(8), dp(6), dp(8), dp(8))
