@@ -1,0 +1,68 @@
+name: SNOWDEN Android 17 isolated device validation
+on:
+  push:
+    branches: [qa/snowden-android17]
+permissions:
+  contents: read
+jobs:
+  android-17:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build the isolated device test pair
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          export AI_REMOTE_SIGNING_KEYSTORE_PATH="$RUNNER_TEMP/device-test.jks"
+          export AI_REMOTE_SIGNING_STORE_PASSWORD=isolated-testing
+          export AI_REMOTE_SIGNING_KEY_PASSWORD=isolated-testing
+          export AI_REMOTE_SIGNING_KEY_ALIAS=device-test
+          keytool -genkeypair -alias device-test -keystore "$AI_REMOTE_SIGNING_KEYSTORE_PATH" -storepass:env AI_REMOTE_SIGNING_STORE_PASSWORD -keypass:env AI_REMOTE_SIGNING_KEY_PASSWORD -keyalg RSA -keysize 2048 -validity 3 -dname "CN=Ephemeral Android 17 Test"
+          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Set up hardware acceleration on the ephemeral runner
+        run: |
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+          mkdir -p artifacts
+      - name: Run on API 37
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: '35'
+          system-image-api-level: '37.0'
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          disk-size: 4096M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 37
+            adb install android/app/build/outputs/apk/debug/app-debug.apk
+            adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -r -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/android17-device-test.log
+            adb logcat -d -s Code104Lab:I > artifacts/android17-device-input.log
+            for screen in home journal settings training lab; do if adb shell run-as com.example.airemote.dev test -s "cache/snowden-ui-evidence/$screen.png"; then adb exec-out run-as com.example.airemote.dev cat "cache/snowden-ui-evidence/$screen.png" > "artifacts/android17-$screen.png"; fi; done
+            grep -F 'OK (1 test)' artifacts/android17-device-test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: snowden-android17-device-evidence
+          path: artifacts/
+          if-no-files-found: warn
