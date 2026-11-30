@@ -27,11 +27,22 @@ class T051ActionLabActivity : Activity() {
     private lateinit var output: TextView
     private lateinit var checkTarget: Button
     private lateinit var status: TextView
+    private lateinit var batchStatus: TextView
+    private lateinit var batchButton: Button
+    private val batchScenarios = listOf(T051LabScenario.CHECK_OK, T051LabScenario.RAISE_REJECTED, T051LabScenario.MISSING_RECEIPT)
+    private val batchReports = mutableListOf<T051LabReport>()
+    private var batchRunning = false
+    private var batchIndex = 0
+    private var batchToken = -1L
+    private var batchOutcome = "NOT_RUN"
+    private var pendingExport: String? = null
+    private var autoStartConsumed = false
 
     private val refresh = object : Runnable {
         override fun run() {
             val machine = T051LabSession.machine
             machine.tick(SystemClock.elapsedRealtime())
+            if (batchRunning) advanceBatch()
             if (::output.isInitialized) {
                 val report = machine.report()
                 val text = report.events.joinToString("\n") +
@@ -91,14 +102,20 @@ class T051ActionLabActivity : Activity() {
             setTextColor(Color.rgb(170, 45, 25))
             root.addView(this)
         }
+        batchButton = button("Все 3 лабораторных теста · один запуск") { startBatch() }
+        batchStatus = TextView(this).apply {
+            textSize = 15f
+            text = "Проверка ещё не запущена"
+            root.addView(this)
+        }
         button("ТЕСТ 1 — допустимый CHECK + НАСТОЯЩЕЕ Android-касание") {
-            startScenario(T051LabScenario.CHECK_OK)
+            if (!batchRunning) startScenario(T051LabScenario.CHECK_OK)
         }
         button("ТЕСТ 2 — запретить недопустимый RAISE") {
-            startScenario(T051LabScenario.RAISE_REJECTED)
+            if (!batchRunning) startScenario(T051LabScenario.RAISE_REJECTED)
         }
         button("ТЕСТ 3 — Android-жест без подтверждения приложения") {
-            startScenario(T051LabScenario.MISSING_RECEIPT)
+            if (!batchRunning) startScenario(T051LabScenario.MISSING_RECEIPT)
         }
         checkTarget = Button(this).apply {
             text = "CHECK · ЛАБОРАТОРНАЯ КНОПКА"
@@ -118,6 +135,7 @@ class T051ActionLabActivity : Activity() {
             OperatorStopStore.stop(applicationContext)
             T051LabSession.machine.stop()
         }
+        button("Экспорт единого лабораторного отчёта (JSON)") { exportBatch() }
         button("НАЗАД К ЖУРНАЛУ") { finish() }
         output = TextView(this).apply {
             textSize = 13f
@@ -126,6 +144,108 @@ class T051ActionLabActivity : Activity() {
             setPadding(6, 12, 6, 20)
             text = "Нажмите тест. События будут появляться здесь."
             root.addView(this)
+        }
+    }
+
+    private fun startBatch() {
+        if (batchRunning) return
+        if (!OperatorStopStore.isStopped(this) || FrameStore.isCapturing) {
+            batchStatus.text = "Нужны активный STOP и выключенный захват."
+            return
+        }
+        if (LiveForegroundProbe.activeService() == null) {
+            batchStatus.text = "Служба Accessibility не активна."
+            return
+        }
+        batchReports.clear()
+        batchRunning = true
+        batchOutcome = "RUNNING"
+        batchButton.isEnabled = false
+        batchIndex = 0
+        launchBatchScenario()
+    }
+
+    private fun launchBatchScenario() {
+        if (!batchRunning) return
+        batchStatus.text = "Лаборатория: ${batchIndex + 1} / ${batchScenarios.size}"
+        startScenario(batchScenarios[batchIndex])
+        batchToken = T051LabSession.machine.currentToken()
+    }
+
+    private fun finishBatch(outcome: String) {
+        batchRunning = false
+        batchOutcome = outcome
+        batchButton.isEnabled = true
+        batchStatus.text = "Результат: $outcome · завершено ${batchReports.size}/${batchScenarios.size}"
+    }
+
+    private fun advanceBatch() {
+        val report = T051LabSession.machine.report()
+        if (!OperatorStopStore.isStopped(this) || FrameStore.isCapturing ||
+            report.token != batchToken || report.phase == T051LabPhase.STOPPED) {
+            finishBatch("STOPPED")
+            return
+        }
+        if (report.phase !in setOf(T051LabPhase.BLOCKED, T051LabPhase.CONFIRMED,
+                T051LabPhase.FAILED, T051LabPhase.TIMED_OUT)) return
+        batchReports.add(report)
+        val expected = when (batchScenarios[batchIndex]) {
+            T051LabScenario.CHECK_OK -> report.phase == T051LabPhase.CONFIRMED
+            T051LabScenario.RAISE_REJECTED -> report.phase == T051LabPhase.BLOCKED &&
+                report.reason.contains("NOT_LEGAL")
+            T051LabScenario.MISSING_RECEIPT -> report.phase == T051LabPhase.TIMED_OUT &&
+                report.events.any { it.startsWith("05 · Android подтвердил") }
+        }
+        if (!expected) {
+            finishBatch("FAILED")
+            return
+        }
+        batchIndex++
+        if (batchIndex == batchScenarios.size) finishBatch("PASS")
+        else launchBatchScenario()
+    }
+
+    private fun exportBatch() {
+        if (batchRunning || batchReports.isEmpty()) {
+            batchStatus.text = "Сначала завершите лабораторную диагностику."
+            return
+        }
+        val results = org.json.JSONArray()
+        batchReports.forEach { report ->
+            results.put(org.json.JSONObject()
+                .put("scenario", report.scenario?.name)
+                .put("phase", report.phase.name)
+                .put("reason", report.reason)
+                .put("events", org.json.JSONArray(report.events)))
+        }
+        pendingExport = org.json.JSONObject()
+            .put("schema", "snowden.lab.batch.v1")
+            .put("scope", "synthetic_local_only_no_cloud_no_external_apps")
+            .put("outcome", batchOutcome)
+            .put("expected_count", batchScenarios.size)
+            .put("results", results).toString(2)
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "snowden-lab-diagnostics.json")
+        }, 610)
+    }
+
+    @Deprecated("Activity document export")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 610) return
+        val report = pendingExport
+        pendingExport = null
+        if (resultCode != RESULT_OK || report == null) return
+        val uri = data?.data ?: return
+        try {
+            val stream = contentResolver.openOutputStream(uri)
+                ?: throw java.io.IOException("No output stream")
+            stream.use { it.write(report.toByteArray(Charsets.UTF_8)) }
+            batchStatus.text = "Лабораторный отчёт сохранён"
+        } catch (_: Exception) {
+            batchStatus.text = "Ошибка сохранения отчёта; попробуйте экспорт снова"
         }
     }
 
@@ -167,9 +287,14 @@ class T051ActionLabActivity : Activity() {
         T051LabSession.onVisible()
         handler.removeCallbacks(refresh)
         handler.post(refresh)
+        if (!autoStartConsumed && intent.getBooleanExtra("AUTO_LAB_BATCH", false)) {
+            autoStartConsumed = true
+            checkTarget.post { if (hasWindowFocus() && !isFinishing) startBatch() }
+        }
     }
 
     override fun onPause() {
+        if (batchRunning) finishBatch("STOPPED")
         T051LabSession.onHidden()
         handler.removeCallbacks(refresh)
         super.onPause()
