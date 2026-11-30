@@ -251,9 +251,10 @@ class MainActivity : Activity() {
             }
         })
         content.addView(Button(this).apply {
-            text = "T051 — ИСПЫТАТЬ ДЕЙСТВИЯ (БЕЗ 1WIN И СТАВОК)"
+            text = "Лабораторная диагностика · 3 теста"
             setOnClickListener {
-                startActivity(Intent(this@MainActivity, T051ActionLabActivity::class.java))
+                startActivity(Intent(this@MainActivity, T051ActionLabActivity::class.java)
+                    .putExtra("AUTO_LAB_BATCH", true))
             }
         })
         content.addView(TextView(this).apply {
@@ -963,7 +964,61 @@ class MainActivity : Activity() {
             if (heading != null) target = section(heading)
             target.addView(child)
         }
+
+        // Three distinct pages with the original controls retained in memory.
+        val dashboard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val journal = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val settings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val topViews = (0 until content.childCount).map { content.getChildAt(it) }
+        content.removeAllViews()
+        for (child in topViews) {
+            val text = (child as? TextView)?.text?.toString().orEmpty()
+            val page = when {
+                child === operatorLiveText || text.startsWith("ЖИВОЙ ЖУРНАЛ") ||
+                    text.contains("МИНИ-ЖУРНАЛ") -> journal
+                child === cloudStatus || child === status || text.startsWith("AI Remote Control v") ||
+                    text == "ВОЙТИ ЧЕРЕЗ CHATGPT" || text == "ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ" ||
+                    text.startsWith("Лабораторная диагностика") || text.startsWith("Тест сначала") -> dashboard
+                else -> settings
+            }
+            page.addView(child)
+        }
+        advancedToggle.visibility = android.view.View.GONE
+        advanced.visibility = android.view.View.VISIBLE
+        val pages = listOf(dashboard, journal, settings)
+        pages.forEach { content.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        val navButtons = listOf("Главная", "Журнал", "Настройки").map { name ->
+            Button(this).apply {
+                text = name
+                nav.addView(this, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    leftMargin = dp(3); rightMargin = dp(3)
+                })
+            }
+        }
+        fun showPage(index: Int) {
+            pages.forEachIndexed { i, page ->
+                page.visibility = if (i == index) android.view.View.VISIBLE else android.view.View.GONE
+            }
+            navButtons.forEachIndexed { i, b ->
+                styleButton(b, if (i == index) accent else surface)
+                b.isSelected = i == index
+            }
+            (content.parent as? ScrollView)?.scrollTo(0, 0)
+        }
+        navButtons.forEachIndexed { i, b -> b.setOnClickListener { showPage(i) } }
+        root.addView(nav, LinearLayout.LayoutParams(-1, -2))
+        dashboard.childrenForCode102().filterIsInstance<Button>()
+            .firstOrNull { it.text.toString().startsWith("Лабораторная диагностика") }
+            ?.let { styleButton(it, accent) }
+        showPage(0)
     }
+
+    private fun ViewGroup.childrenForCode102(): List<android.view.View> =
+        (0 until childCount).map { getChildAt(it) }
 
     /**
      * One explicit, in-app operator authorization. The app must have seen the
