@@ -1,0 +1,71 @@
+name: SNOWDEN Code 103 to Code 104 upgrade
+on:
+  push:
+    branches: [qa/snowden-upgrade103]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Await the exact signed Android 16 candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 36); do
+            status="$(gh api repos/${GITHUB_REPOSITORY}/actions/runs/46530188919 --jq '.status + ":" + (.conclusion // "")')"
+            if [[ "$status" == "completed:success" ]]; then exit 0; fi
+            if [[ "$status" == completed:* ]]; then echo "$status"; exit 1; fi
+            sleep 15
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '46517432304'
+          name: ai-remote-control-operator-console-code103
+          path: upgrade/baseline
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '46530188919'
+          name: ai-remote-control-operator-console-code104
+          path: upgrade/candidate
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Set up hardware acceleration on the ephemeral runner
+        run: |
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+          mkdir -p artifacts
+      - name: Upgrade the real APK with saved preferences
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: '36'
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          disk-size: 4096M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 36
+            bash tools/run_snowden_upgrade.sh upgrade/baseline/AI-Remote-Control-GPT-Operator-Console-Code103.apk upgrade/candidate/AI-Remote-Control-GPT-Operator-Console-Code104.apk | tee artifacts/upgrade103.log
+            grep -F 'Verified in-place upgrade 103 -> 104, STOP and saved overlay position intact' artifacts/upgrade103.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: snowden-code103-upgrade-evidence
+          path: artifacts/
+          if-no-files-found: warn
