@@ -212,8 +212,6 @@ jobs:
             test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = '36'
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell settings put secure enabled_accessibility_services com.example.airemote.dev/com.example.airemote.LiveGestureAccessibilityService
-            adb shell settings put secure accessibility_enabled 1
             adb shell am start -W -n com.example.airemote.dev/com.example.airemote.MainActivity
             adb shell am instrument -w -r -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/Code104-device-test.log
             adb logcat -d -s Code104Lab:I > artifacts/Code104-device-input.log || true
