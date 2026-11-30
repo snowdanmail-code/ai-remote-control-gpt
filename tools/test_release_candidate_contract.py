@@ -10,25 +10,28 @@ WORKFLOW = R/'.github/workflows/android.yml'
 
 
 class MinimalUiAndReleaseTest(unittest.TestCase):
-    def test_only_four_primary_work_actions(self):
+    def test_single_operator_console(self):
         s = MAIN.read_text()
-        m = re.search(r'val primaryActions = setOf\((.*?)\)\s*fun label', s, flags=re.S)
-        self.assertIsNotNone(m)
-        actions = re.findall(r'"([A-ZА-Я0-9 (),-]+)"', m.group(1))
-        self.assertEqual(4, len(actions), actions)
-        self.assertTrue(any('ВОЙТИ ЧЕРЕЗ CHATGPT' in a for a in actions))
-        self.assertTrue(any('ЗАХВАТ' in a for a in actions))
-        self.assertTrue(any('ИИ-ИГРОКА' in a for a in actions))
+        self.assertNotIn('val primaryActions', s)
+        self.assertNotIn('val advancedToggle', s)
+        self.assertEqual(s.count('button("ВОЙТИ ЧЕРЕЗ CHATGPT")'), 1)
+        self.assertEqual(s.count('button("НАЧАТЬ ЗАХВАТ ЭКРАНА")'), 1)
         self.assertIn('СТОП — ПРЕКРАТИТЬ ВСЕ ДЕЙСТВИЯ', s)
+        self.assertIn('val pages = listOf(dashboard, journal, settings)', s)
+        self.assertIn('it.text = "Запустить диагностику"', s)
 
     def test_advanced_is_actually_collapsed(self):
         s = MAIN.read_text()
         self.assertIn('val advanced = LinearLayout', s)
         self.assertIn('visibility = android.view.View.GONE', s)
-        self.assertIn('advanced.visibility = if (show)', s)
+        self.assertIn('sectionBodies.forEach { (key, other) ->', s)
+        self.assertIn('val opened = show && key == name', s)
+        self.assertIn('other.visibility = if (opened)', s)
         self.assertIn('content.addView(advanced)', s)
         self.assertIn('advanced.addView(arm', s)
-        self.assertIn('val target = if (text in primaryActions) content else advanced', s)
+        self.assertIn('advanced.addView(control)', s)
+        self.assertIn('page.visibility = if (i == index)', s)
+        self.assertIn('showPage(0)', s)
 
     def test_keystore_is_not_committed(self):
         s = BUILD.read_text()
