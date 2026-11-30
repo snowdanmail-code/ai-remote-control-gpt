@@ -37,6 +37,28 @@ class T051ActionLabActivity : Activity() {
     private var batchOutcome = "NOT_RUN"
     private var pendingExport: String? = null
     private var autoStartConsumed = false
+    private val inputTrace = mutableListOf<String>()
+    private val inputTraceReports = mutableListOf<List<String>>()
+    private fun traceInput(message: String) {
+        if (!batchRunning || inputTrace.size >= 40) return
+        inputTrace.add(message)
+    }
+
+    private fun traceTouch(source: String, event: android.view.MotionEvent) {
+        if (!batchRunning) return
+        val action = when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> "DOWN"
+            android.view.MotionEvent.ACTION_UP -> "UP"
+            android.view.MotionEvent.ACTION_CANCEL -> "CANCEL"
+            else -> return
+        }
+        traceInput("$source $action x=${event.rawX.toInt()} y=${event.rawY.toInt()}")
+    }
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        traceTouch("window", event)
+        return super.dispatchTouchEvent(event)
+    }
 
     private val refresh = object : Runnable {
         override fun run() {
@@ -121,8 +143,13 @@ class T051ActionLabActivity : Activity() {
                 setColor(Color.rgb(24, 73, 69))
                 cornerRadius = 12f * resources.displayMetrics.density
             }
+            setOnTouchListener { _, event ->
+                traceTouch("target", event)
+                false // Observe only: preserve native click handling.
+            }
             setOnClickListener {
-                T051LabSession.buttonPressed(applicationContext)
+                val accepted = T051LabSession.buttonPressed(applicationContext)
+                traceInput("target click accepted=$accepted")
             }
         }
         root.addView(checkTarget, LinearLayout.LayoutParams(
@@ -166,6 +193,7 @@ class T051ActionLabActivity : Activity() {
             return
         }
         batchReports.clear()
+        inputTraceReports.clear()
         batchRunning = true
         batchOutcome = "RUNNING"
         batchButton.isEnabled = false
@@ -175,6 +203,7 @@ class T051ActionLabActivity : Activity() {
 
     private fun launchBatchScenario() {
         if (!batchRunning) return
+        inputTrace.clear()
         batchStatus.text = "Лаборатория: ${batchIndex + 1} / ${batchScenarios.size}"
         startScenario(batchScenarios[batchIndex])
         batchToken = T051LabSession.machine.currentToken()
@@ -197,6 +226,7 @@ class T051ActionLabActivity : Activity() {
         if (report.phase !in setOf(T051LabPhase.BLOCKED, T051LabPhase.CONFIRMED,
                 T051LabPhase.FAILED, T051LabPhase.TIMED_OUT)) return
         batchReports.add(report)
+        inputTraceReports.add(inputTrace.toList())
         val expected = when (batchScenarios[batchIndex]) {
             T051LabScenario.CHECK_OK -> report.phase == T051LabPhase.CONFIRMED
             T051LabScenario.RAISE_REJECTED -> report.phase == T051LabPhase.BLOCKED &&
@@ -219,15 +249,16 @@ class T051ActionLabActivity : Activity() {
             return
         }
         val results = org.json.JSONArray()
-        batchReports.forEach { report ->
+        batchReports.forEachIndexed { index, report ->
             results.put(org.json.JSONObject()
                 .put("scenario", report.scenario?.name)
                 .put("phase", report.phase.name)
                 .put("reason", report.reason)
-                .put("events", org.json.JSONArray(report.events)))
+                .put("events", org.json.JSONArray(report.events))
+                .put("input_trace", org.json.JSONArray(inputTraceReports.getOrElse(index) { emptyList() })))
         }
         pendingExport = org.json.JSONObject()
-            .put("schema", "snowden.lab.batch.v1")
+            .put("schema", "snowden.lab.batch.v2")
             .put("scope", "synthetic_local_only_no_cloud_no_external_apps")
             .put("outcome", batchOutcome)
             .put("expected_count", batchScenarios.size)
@@ -279,6 +310,7 @@ class T051ActionLabActivity : Activity() {
         checkTarget.getLocationOnScreen(location)
         val rect = Rect(location[0], location[1],
             location[0] + checkTarget.width, location[1] + checkTarget.height)
+        traceInput("target screen bounds=$rect center=${rect.centerX()},${rect.centerY()} focus=${hasWindowFocus()} display=${checkTarget.display?.displayId}")
         if (!hasWindowFocus() || !checkTarget.isShown ||
             !checkTarget.getLocalVisibleRect(local) ||
             local.width() != checkTarget.width || local.height() != checkTarget.height ||
@@ -294,6 +326,7 @@ class T051ActionLabActivity : Activity() {
         if (!machine.dispatched(ticket)) return
         // System-level Android dispatchGesture; NOT View.performClick().
         service.dispatchT051LabGesture(ticket, rect.centerX(), rect.centerY()) { completed ->
+            traceInput("android callback completed=$completed")
             machine.gestureResult(ticket, completed)
         }
     }
