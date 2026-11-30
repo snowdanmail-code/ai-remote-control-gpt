@@ -845,7 +845,124 @@ class MainActivity : Activity() {
         }
         content.addView(advancedToggle)
         content.addView(advanced)
+        applyOperatorConsoleTheme(root, stop, laboratoryCaption, content, advanced, advancedToggle)
         updateArmStatus()
+    }
+
+    // Code 102 presentation only: retain the original Views and their listeners.
+    private fun applyOperatorConsoleTheme(
+        root: LinearLayout, stop: Button, caption: TextView, content: LinearLayout,
+        advanced: LinearLayout, advancedToggle: Button
+    ) {
+        val ink = Color.rgb(228, 237, 248)
+        val muted = Color.rgb(158, 178, 199)
+        val surface = Color.rgb(23, 35, 51)
+        val accent = Color.rgb(37, 100, 157)
+        val background = Color.rgb(10, 17, 27)
+        fun dp(n: Int) = (n * resources.displayMetrics.density + 0.5f).toInt()
+        fun shape(color: Int, radius: Int = 12) = android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+        }
+        fun styleButton(b: Button, color: Int = surface) {
+            b.isAllCaps = false
+            b.textSize = 14f
+            b.setTextColor(android.content.res.ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(muted, ink)))
+            b.backgroundTintList = null
+            b.background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x33FFFFFF), shape(color), shape(Color.WHITE))
+            b.minHeight = dp(52)
+            b.minimumHeight = dp(52)
+            b.setPadding(dp(14), dp(10), dp(14), dp(10))
+            b.gravity = Gravity.CENTER
+            val lp = b.layoutParams
+            if (lp is LinearLayout.LayoutParams) {
+                lp.topMargin = dp(4)
+                lp.bottomMargin = dp(4)
+                b.layoutParams = lp
+            }
+        }
+        fun styleTree(v: android.view.View) {
+            when (v) {
+                is Button -> styleButton(v)
+                is EditText -> {
+                    v.setTextColor(ink)
+                    v.setHintTextColor(muted)
+                    v.background = shape(surface)
+                    v.setPadding(dp(14), dp(12), dp(14), dp(12))
+                }
+                is TextView -> {
+                    v.setTextColor(ink)
+                    v.setLineSpacing(dp(3).toFloat(), 1f)
+                }
+            }
+            if (v is ViewGroup) for (i in 0 until v.childCount) styleTree(v.getChildAt(i))
+        }
+        root.setBackgroundColor(background)
+        window.statusBarColor = background
+        window.navigationBarColor = background
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.setSystemBarsAppearance(0,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+        }
+        content.setPadding(dp(12), dp(12), dp(12), dp(22))
+        styleTree(root)
+        caption.text = "SNOWDEN AI  /  CONTROL SYSTEM\nРазработано в лаборатории Сноудена"
+        caption.setTextColor(muted)
+        caption.textSize = 13f
+        caption.setPadding(dp(8), dp(6), dp(8), dp(8))
+        styleButton(stop, Color.rgb(166, 37, 48))
+        stop.text = "STOP  ·  Прекратить все действия"
+        stop.textSize = 16f
+        styleButton(advancedToggle, accent)
+        cloudStatus.background = shape(surface)
+        cloudStatus.setPadding(dp(14), dp(14), dp(14), dp(14))
+        operatorLiveText.background = shape(surface)
+        operatorLiveText.setTextColor(muted)
+        operatorLiveText.setPadding(dp(12), dp(12), dp(12), dp(12))
+        // Break the old long settings list into collapsible sections, without
+        // recreating any input or altering its state / callback.
+        val markers = linkedMapOf(
+            "ОБЛАЧНЫЙ ИИ / CHATGPT" to "Облачный интеллект",
+            "Режим по умолчанию" to "Захват и распознавание",
+            "1WIN — КЭШ-ИГРЫ:" to "Параметры стола",
+            "ТЗ №044" to "Посадка · диагностика",
+            "1WIN — ВЫХОД," to "Выход · диагностика",
+            "ТЗ №045" to "Память и наблюдения",
+            "ИИ-ИГРОК — ДИАГНОСТИКА ГОТОВНОСТИ" to "Отчёты и качество",
+            "AUTO: режим" to "Разрешения и защита",
+            "Диагностика ошибок:" to "Журнал и экран"
+        )
+        val original = (0 until advanced.childCount).map { advanced.getChildAt(it) }
+        advanced.removeAllViews()
+        fun section(name: String): LinearLayout {
+            val body = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = android.view.View.GONE
+                setPadding(dp(8), dp(4), dp(8), dp(12))
+                this.background = shape(Color.rgb(15, 25, 39))
+            }
+            val header = Button(this).apply { text = "$name  ▾" }
+            advanced.addView(header, LinearLayout.LayoutParams(-1, -2))
+            styleButton(header, accent)
+            advanced.addView(body, LinearLayout.LayoutParams(-1, -2))
+            header.setOnClickListener {
+                val show = body.visibility != android.view.View.VISIBLE
+                body.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+                header.text = if (show) "$name  ▴" else "$name  ▾"
+            }
+            return body
+        }
+        var target = section("Сессия и безопасность")
+        for (child in original) {
+            val label = (child as? TextView)?.text?.toString().orEmpty()
+            val heading = markers.entries.firstOrNull { label.startsWith(it.key) }?.value
+            if (heading != null) target = section(heading)
+            target.addView(child)
+        }
     }
 
     /**
