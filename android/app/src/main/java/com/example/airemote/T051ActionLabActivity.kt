@@ -39,6 +39,9 @@ class T051ActionLabActivity : Activity() {
     private var batchOutcome = "NOT_RUN"
     private var pendingExport: String? = null
     private var autoStartConsumed = false
+    private var extended: SnowdenDiagnosticSuite? = null
+    private var extendedRunning = false
+    private var extendedOutcome = "NOT_RUN"
     private val inputTrace = mutableListOf<String>()
     private val inputTraceReports = mutableListOf<List<String>>()
     private fun traceInput(message: String) {
@@ -68,6 +71,7 @@ class T051ActionLabActivity : Activity() {
             val machine = T051LabSession.machine
             machine.tick(SystemClock.elapsedRealtime())
             if (batchRunning) advanceBatch()
+            if (extendedRunning && machine.currentToken() != batchToken) stopExtended()
             if (::output.isInitialized) {
                 val report = machine.report()
                 val text = report.events.joinToString("\n") +
@@ -173,6 +177,7 @@ class T051ActionLabActivity : Activity() {
         }
         button("STOP — остановить") {
             OperatorStopStore.stop(applicationContext)
+            stopExtended()
         }
         button("Сохранить отчёт (JSON)") { exportBatch() }
         heading("Результаты · локальные проверки без сети и внешних приложений", 13f)
@@ -187,18 +192,21 @@ class T051ActionLabActivity : Activity() {
     }
 
     private fun startBatch() {
-        if (batchRunning) return
+        if (batchRunning || extendedRunning) return
         if (!OperatorStopStore.isStopped(this) || FrameStore.isCapturing) {
             batchStatus.text = "Нужны активный STOP и выключенный захват."
             return
         }
-        if (LiveForegroundProbe.activeService() == null) {
-            batchStatus.text = "Служба Accessibility не активна."
-            return
-        }
+        extended = null
+        extendedOutcome = "NOT_RUN"
         batchReports.clear()
         inputTraceReports.clear()
         batchStartedAtMs = SystemClock.elapsedRealtime()
+        if (LiveForegroundProbe.activeService() == null) {
+            batchToken = T051LabSession.machine.currentToken()
+            finishBatch("ACCESSIBILITY_UNAVAILABLE")
+            return
+        }
         batchRunning = true
         batchOutcome = "RUNNING"
         batchButton.isEnabled = false
@@ -220,6 +228,37 @@ class T051ActionLabActivity : Activity() {
         batchElapsedMs = SystemClock.elapsedRealtime() - batchStartedAtMs
         batchButton.isEnabled = true
         batchStatus.text = "Результат: $outcome · завершено ${batchReports.size}/${batchScenarios.size}"
+        if (outcome != "STOPPED" && intent.getBooleanExtra("EXTENDED_DIAGNOSTICS", false)) {
+            startExtended()
+        }
+    }
+
+    private fun startExtended() {
+        extendedRunning = true
+        extendedOutcome = "RUNNING"
+        batchButton.isEnabled = false
+        extended = SnowdenDiagnosticSuite(applicationContext,
+            stillSafe = { T051LabSession.machine.currentToken() == batchToken &&
+                OperatorStopStore.isStopped(this) && !FrameStore.isCapturing },
+            progress = { batchStatus.text = "Проверка системы · $it" },
+            completed = { cancelled ->
+                if (cancelled) stopExtended()
+                else {
+                    extendedRunning = false
+                    extendedOutcome = "COMPLETED"
+                    batchButton.isEnabled = true
+                    batchStatus.text = "Проверки завершены. Результаты и пропуски есть в отчёте."
+                }
+            }).also { it.start() }
+    }
+
+    private fun stopExtended() {
+        if (!extendedRunning) return
+        extended?.stop()
+        extendedRunning = false
+        extendedOutcome = "STOPPED"
+        batchButton.isEnabled = true
+        batchStatus.text = "Диагностика остановлена. Доступен частичный отчёт."
     }
 
     private fun advanceBatch() {
@@ -250,7 +289,7 @@ class T051ActionLabActivity : Activity() {
     }
 
     private fun exportBatch() {
-        if (batchRunning || batchReports.isEmpty()) {
+        if (batchRunning || extendedRunning || (batchReports.isEmpty() && extended == null)) {
             batchStatus.text = "Сначала завершите лабораторную диагностику."
             return
         }
@@ -265,13 +304,16 @@ class T051ActionLabActivity : Activity() {
         }
         pendingExport = org.json.JSONObject()
             .put("schema", "snowden.lab.batch.v2")
-            .put("scope", "synthetic_local_only_no_cloud_no_external_apps")
+            .put("scope", if (extended == null) "synthetic_local_only_no_cloud_no_external_apps"
+                else "isolated_lab_and_system_checks")
             .put("outcome", batchOutcome)
             .put("duration_ms", batchElapsedMs)
             .put("android_api", android.os.Build.VERSION.SDK_INT)
             .put("app_version", packageManager.getPackageInfo(packageName, 0).versionName)
             .put("expected_count", batchScenarios.size)
-            .put("results", results).toString(2)
+            .put("results", results)
+            .put("system_outcome", extendedOutcome)
+            .put("system_results", extended?.results() ?: org.json.JSONArray()).toString(2)
         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/json"
@@ -367,6 +409,7 @@ class T051ActionLabActivity : Activity() {
 
     override fun onPause() {
         if (batchRunning) finishBatch("STOPPED")
+        stopExtended()
         T051LabSession.onHidden()
         handler.removeCallbacks(refresh)
         super.onPause()

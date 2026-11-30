@@ -48,7 +48,7 @@ class MainActivity : Activity() {
             }
             if (::preview.isInitialized && OperatorStopStore.isStopped(this@MainActivity))
                 preview.setImageDrawable(null)
-            if (::operatorLiveText.isInitialized) {
+            if (::operatorLiveText.isInitialized && operatorLiveText.isShown) {
                 val live = OnDeviceOperatorLiveTrace.snapshot(this@MainActivity, 8)
                 val message = live.overview + "\n\nПОСЛЕДНИЕ СОБЫТИЯ (новые сверху)\n" +
                     live.recent.joinToString("\n")
@@ -216,7 +216,8 @@ class MainActivity : Activity() {
             text = "Лабораторная диагностика · 3 теста"
             setOnClickListener {
                 startActivity(Intent(this@MainActivity, T051ActionLabActivity::class.java)
-                    .putExtra("AUTO_LAB_BATCH", true))
+                    .putExtra("AUTO_LAB_BATCH", true)
+                    .putExtra("EXTENDED_DIAGNOSTICS", true))
             }
         })
         content.addView(TextView(this).apply {

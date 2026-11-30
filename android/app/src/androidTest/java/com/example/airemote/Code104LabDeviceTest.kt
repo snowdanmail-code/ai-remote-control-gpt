@@ -5,6 +5,7 @@ import android.app.UiAutomation
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
@@ -12,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,6 +74,33 @@ class Code104LabDeviceTest {
         instrumentation.waitForIdleSync()
     }
 
+    private val automation by lazy {
+        instrumentation.getUiAutomation(
+            UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES or
+                UiAutomation.FLAG_DONT_USE_ACCESSIBILITY)
+    }
+
+    private fun captureScreen(name: String) {
+        instrumentation.waitForIdleSync()
+        SystemClock.sleep(400L)
+        val folder = File(instrumentation.targetContext.cacheDir, "snowden-ui-evidence")
+        check(folder.isDirectory || folder.mkdirs())
+        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("screencap -p")).use { input ->
+            File(folder, "$name.png").outputStream().use { output -> input.copyTo(output) }
+        }
+    }
+
+    private fun logAccessibilityState() {
+        val commands = listOf("dumpsys accessibility", "logcat -d -t 120 -s AndroidRuntime AccessibilityManagerService AccessibilityService")
+        for (command in commands) {
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { stream ->
+                stream.bufferedReader().useLines { lines ->
+                    lines.take(150).forEach { android.util.Log.i("Code104Lab", it) }
+                }
+            }
+        }
+    }
+
     private fun assertCompactConsole() {
         val context = instrumentation.targetContext
         val intent = Intent(context, MainActivity::class.java)
@@ -84,7 +113,9 @@ class Code104LabDeviceTest {
                 home.count { it == "Запустить диагностику" } == 1)
             assertTrue("Home must not expose specialist controls: $home",
                 home.none { it.startsWith("1WIN") || it.startsWith("АНАЛИЗ ИГРЫ") })
+            captureScreen("home")
             navigate(activity, "Настройки")
+            captureScreen("settings")
             val categories = listOf("Сессия и защита", "ChatGPT", "Захват и OCR",
                 "Стол и лимиты", "Память и распознавание", "Отчёты")
             val settings = buttonLabels(activity)
@@ -100,6 +131,7 @@ class Code104LabDeviceTest {
                     expanded.contains("ChatGPT  ▴") &&
                     expanded.contains("Сессия и защита  ▾"))
             navigate(activity, "Журнал")
+            captureScreen("journal")
             val oldOverlay = OnDeviceOperatorLiveTrace.overlayEnabled(context)
             val overlayLabel = if (oldOverlay) "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
                 else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
@@ -109,6 +141,16 @@ class Code104LabDeviceTest {
                 else "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
             navigate(activity, newLabel)
             assertTrue("Journal preference must restore", OnDeviceOperatorLiveTrace.overlayEnabled(context) == oldOverlay)
+            navigate(activity, "Главная")
+            val trainingMonitor = instrumentation.addMonitor(SnowdenTrainingActivity::class.java.name, null, false)
+            try {
+                navigate(activity, "Начать учебную сессию")
+                val training = checkNotNull(trainingMonitor.waitForActivityWithTimeout(5_000L))
+                try { captureScreen("training") }
+                finally { instrumentation.runOnMainSync { training.finish() } }
+            } finally {
+                instrumentation.removeMonitor(trainingMonitor)
+            }
             navigate(activity, "STOP  ·  Прекратить все действия")
             assertTrue("STOP must remain persisted", OperatorStopStore.isStopped(context))
             assertTrue("Capture must remain disabled", !FrameStore.isCapturing)
@@ -137,7 +179,6 @@ class Code104LabDeviceTest {
         val other = old.orEmpty().split(':').filter {
             it.isNotBlank() && ComponentName.unflattenFromString(it) != component
         }
-        val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         automation.adoptShellPermissionIdentity(android.Manifest.permission.WRITE_SECURE_SETTINGS)
         try {
             // Instrumentation force-stops the target process before the test starts.
@@ -146,8 +187,9 @@ class Code104LabDeviceTest {
             check(await(10_000) { LiveForegroundProbe.activeService() == null })
             check(Settings.Secure.putString(resolver, key, (other + component.flattenToString()).joinToString(":")))
             check(Settings.Secure.putInt(resolver, enabledKey, 1))
-            assertTrue("Android did not bind the enabled accessibility service",
-                await(20_000) { LiveForegroundProbe.activeService() != null })
+            val bound = await(20_000) { LiveForegroundProbe.activeService() != null }
+            if (!bound) logAccessibilityState()
+            assertTrue("Android did not bind the enabled accessibility service", bound)
             run()
         } finally {
             Settings.Secure.putString(resolver, key, old)
@@ -176,6 +218,7 @@ class Code104LabDeviceTest {
                     text.contains("Результат: STOPPED")
             }
             val actual = visibleText(activity)
+            captureScreen("lab")
             assertTrue("Lab did not finish: $actual", terminal)
             assertTrue("All three isolated scenarios must pass: $actual",
                 actual.contains("Результат: PASS · завершено 3/3"))

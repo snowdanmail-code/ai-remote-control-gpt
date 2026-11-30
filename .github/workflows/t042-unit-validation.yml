@@ -215,9 +215,9 @@ jobs:
             adb shell settings put secure enabled_accessibility_services com.example.airemote.dev/com.example.airemote.LiveGestureAccessibilityService
             adb shell settings put secure accessibility_enabled 1
             adb shell am start -W -n com.example.airemote.dev/com.example.airemote.MainActivity
-            adb exec-out screencap -p > artifacts/Code104-device-main.png
             adb shell am instrument -w -r -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/Code104-device-test.log
             adb logcat -d -s Code104Lab:I > artifacts/Code104-device-input.log || true
+            for screen in home journal settings training lab; do if adb shell run-as com.example.airemote.dev test -s "cache/snowden-ui-evidence/$screen.png"; then adb exec-out run-as com.example.airemote.dev cat "cache/snowden-ui-evidence/$screen.png" > "artifacts/Code104-device-$screen.png"; fi; done
             grep -F 'OK (1 test)' artifacts/Code104-device-test.log
             ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' artifacts/Code104-device-test.log
       - name: Preserve Android execution evidence even if failed
