@@ -153,7 +153,8 @@ object OneWinBuyInDialogParser {
         val normalized = norm(text)
         val match = label.find(normalized)
         val amount = if (match == null) normalized else
-            normalized.substring(match.range.last + 1).trimStart(' ', ':', '=')
+            normalized.substring(match.range.last + 1)
+                .removePrefix(". ").trimStart(' ', ':', '=')
         return VirtualChipDisplayParser.parseHundredths(amount)
     }
 
