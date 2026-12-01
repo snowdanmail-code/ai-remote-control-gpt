@@ -112,11 +112,19 @@ object OnDeviceOneWinCashLobby {
             synchronized(this) {
                 if (currentToken != generation) return@inspectStructured
                 busy = false
-                if (OperatorStopStore.isStopped(context) || !rootStillSame() ||
-                    endMs - nowMs !in 0..MAX_AGE_MS) {
+                val elapsed = endMs - nowMs
+                val rejection = when {
+                    OperatorStopStore.isStopped(context) -> "активирован STOP"
+                    elapsed !in 0..MAX_AGE_MS -> "OCR не уложился в срок (${elapsed} мс)"
+                    !rootStillSame() -> "потеряна привязка к активному окну"
+                    else -> null
+                }
+                if (rejection != null) {
                     previous = null
                     result = null
-                    parseDiagnostic = "OCR-кадр отклонён: STOP, смена окна или устаревшие данные"
+                    priorSort = null
+                    confirmedSort = null
+                    parseDiagnostic = "OCR-кадр отклонён: $rejection"
                     return@inspectStructured
                 }
                 val lines = outcome.getOrNull()?.lines

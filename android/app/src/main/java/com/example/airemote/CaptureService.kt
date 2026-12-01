@@ -188,14 +188,10 @@ class CaptureService : Service() {
                                         applicationContext, screen, origin, now,
                                         allowSelection = choosingLobby
                                     ) {
-                                        !closing && FrameStore.isCapturing &&
-                                        FrameStore.captureEpoch == captureEpoch &&
-                                        FrameStore.windowOrigin?.observedPackage == origin.observedPackage &&
-                                        FrameStore.windowOrigin?.windowGeneration == origin.windowGeneration &&
-                                        LiveForegroundProbe.snapshot()?.let { root ->
-                                            root.packageName == origin.observedPackage &&
-                                            root.windowGeneration == origin.windowGeneration
-                                        } == true
+                                        !closing && AppVisibilityGate.canPublish(visibilityTicket) &&
+                                            FrameStore.isCapturing && FrameStore.captureEpoch == captureEpoch &&
+                                            FrameStore.windowOrigin?.windowGeneration == origin.windowGeneration &&
+                                            windowStillMatches(origin, rootEvidence)
                                     }
                                 }
                                 val surface = RecordedSurfaceGate.inspect(width, height) { x, y ->

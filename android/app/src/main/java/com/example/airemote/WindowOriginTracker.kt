@@ -102,3 +102,27 @@ class WindowOriginTracker(
             frame.captureEpoch, frame.localFrameSequence, "Ожидание второго независимого кадра")
     }
 }
+
+/** Tracks the active root itself. Other windows may change while it remains active. */
+internal class ActiveRootIdentity {
+    private var pkg: String? = null
+    private var windowId = -1
+    private var generation = 0L
+
+    fun sample(packageName: String?, id: Int, activeStateChanged: Boolean = false): Long? {
+        if (packageName.isNullOrBlank() || id < 0) {
+            clear()
+            return null
+        }
+        if (pkg != packageName || windowId != id || activeStateChanged) generation++
+        pkg = packageName
+        windowId = id
+        return generation
+    }
+
+    fun clear() {
+        if (pkg != null) generation++
+        pkg = null
+        windowId = -1
+    }
+}

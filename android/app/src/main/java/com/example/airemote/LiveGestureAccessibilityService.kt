@@ -39,7 +39,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
             val root = rootInActiveWindow
-            LiveForegroundProbe.recordRoot(root?.packageName?.toString(), now)
+            LiveForegroundProbe.recordRoot(root, now)
             val foreground = LiveForegroundProbe.snapshot()
             if (!CaptureObservationMode.isSpectator() &&
                 !OperatorStopStore.isStopped(applicationContext) &&
@@ -305,12 +305,15 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         val e = event ?: return
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-            // Even a same-package dialog/window transition voids the old binding.
-            LiveForegroundProbe.noteWindowTransition()
-            OnDeviceIncidentRecorder.record(applicationContext, IncidentCode.FOREGROUND_CHANGED)
-            // Event.packageName may identify an overlay or a previous window.
-            LiveForegroundProbe.recordRoot(
-                rootInActiveWindow?.packageName?.toString(), SystemClock.elapsedRealtime())
+            // The STOP overlay and other non-active windows also emit these
+            // notifications. Re-read the active root before changing its identity.
+            val root = rootInActiveWindow
+            val previous = LiveForegroundProbe.snapshot()?.windowGeneration
+            val activeStateChanged = e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                root != null && e.windowId == root.windowId
+            LiveForegroundProbe.recordRoot(root, SystemClock.elapsedRealtime(), activeStateChanged)
+            if (previous != LiveForegroundProbe.snapshot()?.windowGeneration)
+                OnDeviceIncidentRecorder.record(applicationContext, IncidentCode.FOREGROUND_CHANGED)
         }
     }
 
@@ -336,8 +339,9 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val deadline = OnDeviceLiveActionControl.guard.pendingResultDeadline(command.id) ?: return@post
             if (OnDeviceOneWinRecordedTableUi.current(now) != snapshot) return@post
             val origin = FrameStore.windowOrigin ?: return@post
-            val rootPackage = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(rootPackage, now)
+            val rootNode = rootInActiveWindow
+            val rootPackage = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val root = LiveForegroundProbe.snapshot()
             if (OperatorStopStore.isStopped(applicationContext) || !FrameStore.isCapturing ||
                 FrameStore.captureEpoch != command.captureEpoch || !LiveGamePermissionGate.permitted() ||
@@ -385,9 +389,10 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         main.post {
             val now = SystemClock.elapsedRealtime()
             // An old window event alone is insufficient; re-read the actual active root.
-            val rootPackage = rootInActiveWindow?.packageName?.toString()
+            val rootNode = rootInActiveWindow
+            val rootPackage = rootNode?.packageName?.toString()
             // Never trust a previous window event if the current active root is missing.
-            LiveForegroundProbe.recordRoot(rootPackage, now)
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val dispatchCheck = LiveDispatchFreshness.verify(command, now,
                 FrameStore.captureEpoch, FrameStore.isCapturing,
                 rootPackage, LiveGamePermissionGate.packageName(),
@@ -508,8 +513,9 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 OnDeviceAutonomousRuntime.status().state == AutoLoopState.WAITING_FOR_RESULT) {
                 reject(); return@post
             }
-            val rootPackage = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(rootPackage, now)
+            val rootNode = rootInActiveWindow
+            val rootPackage = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val foreground = LiveForegroundProbe.snapshot()
             val origin = FrameStore.windowOrigin
             if (rootPackage != ticket.expectedPackage ||
@@ -601,8 +607,9 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 FrameStore.captureEpoch != ticket.epoch) {
                 reject(); return@post
             }
-            val rootPackage = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(rootPackage, now)
+            val rootNode = rootInActiveWindow
+            val rootPackage = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val root = LiveForegroundProbe.snapshot()
             val origin = FrameStore.windowOrigin
             if (rootPackage != ticket.sourcePackage ||
@@ -689,8 +696,9 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 LiveGamePermissionGate.packageName() != ticket.sourcePackage) {
                 reject(); return@post
             }
-            val actualPackage = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(actualPackage, now)
+            val rootNode = rootInActiveWindow
+            val actualPackage = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val root = LiveForegroundProbe.snapshot()
             val origin = FrameStore.windowOrigin
             if (actualPackage != ticket.sourcePackage ||
@@ -814,8 +822,9 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                     AutoLoopState.WAITING_FOR_RESULT) {
                 reject(); return@post
             }
-            val rootPackage = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(rootPackage, now)
+            val rootNode = rootInActiveWindow
+            val rootPackage = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val root = LiveForegroundProbe.snapshot()
             val origin = FrameStore.windowOrigin
             if (rootPackage != ticket.sourcePackage ||
@@ -908,8 +917,9 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 OnDeviceAutonomousRuntime.status().state == AutoLoopState.WAITING_FOR_RESULT)
             { reject(); return@post }
 
-            val actualPackage = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(actualPackage, now)
+            val rootNode = rootInActiveWindow
+            val actualPackage = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val root = LiveForegroundProbe.snapshot()
             val origin = FrameStore.windowOrigin
             if (actualPackage != ticket.sourcePackage ||
@@ -1011,8 +1021,9 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 reject(); return@post
             }
             val origin = FrameStore.windowOrigin
-            val actual = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(actual, now)
+            val rootNode = rootInActiveWindow
+            val actual = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val root = LiveForegroundProbe.snapshot()
             if (origin?.status != WindowOriginStatus.EXTERNAL_PACKAGE_STABLE ||
                 origin.observedPackage != ticket.sourcePackage ||
@@ -1190,17 +1201,22 @@ object LiveForegroundProbe {
     @Volatile private var active: LiveGestureAccessibilityService? = null
     @Volatile private var evidence: ForegroundPackageEvidence? = null
     @Volatile private var lastExternal: ForegroundPackageEvidence? = null
-    private var generation = 0L
+    private val identity = ActiveRootIdentity()
     @Synchronized fun attach(service: LiveGestureAccessibilityService) {
-        active = service; evidence = null; lastExternal = null; generation++
+        active = service; evidence = null; lastExternal = null; identity.clear()
     }
     @Synchronized fun detach(service: LiveGestureAccessibilityService) {
         if (active === service) { active = null; invalidate() }
     }
-    @Synchronized fun noteWindowTransition() { invalidate() }
-    @Synchronized fun recordRoot(name: String?, nowMs: Long) {
-        if (active == null || name.isNullOrBlank()) { invalidate(); return }
-        if (evidence?.packageName != name) generation++
+    @Synchronized fun recordRoot(root: android.view.accessibility.AccessibilityNodeInfo?,
+                                 nowMs: Long, activeStateChanged: Boolean = false) {
+        if (active == null || root == null) { invalidate(); return }
+        val name = root.packageName?.toString()
+        val generation = identity.sample(name, root.windowId, activeStateChanged)
+        if (generation == null || name == null) {
+            evidence = null
+            return
+        }
         evidence = ForegroundPackageEvidence(name, nowMs, generation)
         if (name != active?.packageName && name != "com.android.systemui" &&
             !name.contains("permissioncontroller", ignoreCase = true))
@@ -1211,7 +1227,7 @@ object LiveForegroundProbe {
     fun lastExternalPackage(): ForegroundPackageEvidence? = lastExternal
     fun activeService(): LiveGestureAccessibilityService? = active
     fun connected(): Boolean = active != null
-    @Synchronized fun invalidate() { generation++; evidence = null }
+    @Synchronized fun invalidate() { identity.clear(); evidence = null }
 }
 
 /**
