@@ -44,6 +44,16 @@ class OperatorAuthorizationSourceTest(unittest.TestCase):
         self.assertLess(buy_in.index('reject(); return@post', guard),
                         buy_in.index('dispatchGesture(gesture'))
 
+    def test_unattested_buy_in_does_not_block_observing_manual_seating(self):
+        scanner = (BASE / 'OnDeviceOneWinPreSeatScanner.kt').read_text()
+        button_path = scanner.split('when (decision.step) {')[-1]
+        confirm_path = button_path.split('OneWinMinBuyInStep.PRESS_OK -> {', 1)[1]
+        confirm_path = confirm_path.split('OneWinMinBuyInStep.PRESS_MIN ->', 1)[0]
+        self.assertIn('autoConfirmMinimum = false', confirm_path)
+        self.assertNotIn('dispatchMinimumBuyInDecision', confirm_path)
+        self.assertIn('(!autoConfirmMinimum || (okTapAttempted && okTapCompletedAtMs != null))', scanner)
+        self.assertIn('postBuyInHero.observe(evidence', scanner)
+
     def test_authorization_requires_recent_non_system_app(self):
         src = (BASE / 'OperatorAutomationAuthorization.kt').read_text()
         self.assertIn('MAX_RECENT_PACKAGE_AGE_MS: Long = 20_000L', src)

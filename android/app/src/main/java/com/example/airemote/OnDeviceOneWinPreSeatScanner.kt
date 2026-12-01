@@ -616,10 +616,14 @@ object OnDeviceOneWinPreSeatScanner {
                     val decision = OneWinMinimumBuyInPolicy.evaluate(
                         agreed, limits, minimumTapAttempted, selectedTable)
                     when (decision.step) {
-                        OneWinMinBuyInStep.PRESS_OK ->
+                        OneWinMinBuyInStep.PRESS_OK -> {
+                            // Leave the automatic input path. Continue observing the
+                            // dialog and require fresh bottom cards to prove seating.
+                            autoConfirmMinimum = false
                             status = status.copy(description =
-                                "Автоподтверждение бай-ина заблокировано: " +
-                                    "площадка не подтвердила режим виртуальных фишек")
+                                "Минимум проверен. Автоматическое подтверждение недоступно. " +
+                                    "Если вход подтвердит оператор, дождёмся двух свежих кадров своих карт.")
+                        }
                         OneWinMinBuyInStep.PRESS_MIN ->
                             dispatchMinimumBuyInDecision(context, now, ticket,
                                 originalFrameWidth, originalFrameHeight,
