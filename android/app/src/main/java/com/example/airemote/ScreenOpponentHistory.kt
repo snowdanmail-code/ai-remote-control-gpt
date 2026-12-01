@@ -30,6 +30,7 @@ internal class ScreenOpponentHistory {
         var name: String? = null
         var candidate: String? = null
         var lastBadge: Badge? = null
+        var identityReady = false
         val hands = linkedMapOf<String, MutableSet<Badge>>()
     }
 
@@ -74,6 +75,7 @@ internal class ScreenOpponentHistory {
             val label = normalized[index]?.takeIf { ambiguousNames[it] == 1 }
             val repeated = label != null && seat.candidate == label
             seat.candidate = label
+            seat.identityReady = repeated
             if (!repeated) {
                 seat.lastBadge = null
                 continue
@@ -101,7 +103,7 @@ internal class ScreenOpponentHistory {
     @Synchronized fun summaries(key: T046TableSession, frameSequence: Long): List<ScreenOpponentSummary> {
         if (session != key || previous?.frameSequence != frameSequence) return emptyList()
         return seats.toSortedMap().mapNotNull { (index, seat) ->
-            if (seat.name == null || seat.candidate != seat.name || seat.hands.isEmpty()) return@mapNotNull null
+            if (!seat.identityReady || seat.hands.isEmpty()) return@mapNotNull null
             val events = seat.hands.values.flatten()
             val counts = events.groupingBy { it.action }.eachCount()
             fun count(action: SeatCueAction): Int = counts[action] ?: 0

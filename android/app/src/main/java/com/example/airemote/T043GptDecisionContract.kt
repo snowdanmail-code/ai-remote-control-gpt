@@ -246,7 +246,8 @@ object T043GptDecisionContract {
         fun render(): String = directive + (if (screenStats.length() == 0) "" else
             "Screen profiles=[seat,hands,samples,raise,bet,call,check,fold,all-in,preflop-raise,style]. " +
                 "Samples are visible action/street pairs, not opportunities or career rates. " +
-                "Use only repeatedly observed tendencies; with UNKNOWN or weak evidence use baseline.\n") +
+                "Consider thinner value against frequent callers and pressure against frequent folders only when the spot supports it. " +
+                "Use baseline with UNKNOWN or weak evidence.\n") +
             packet.toString()
         var prompt = render()
         // Nonessential unverified popup fields must be the FIRST to drop
