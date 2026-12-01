@@ -215,7 +215,16 @@ object OnDeviceAutonomousRuntime {
         // A stable OCR label does not itself verify the identity of a player's turn.
         val turnVisual = FrameStore.confirmedTurnVisual
         val actionStrip = FrameStore.lastActionStrip
-        val stableControlStrip = tiedToCurrent && obs != null && actionStrip != null &&
+        val screenTurn = obs?.let { observation ->
+            OnDeviceOneWinVisualEffects.currentTurn(observation.view.captureEpoch,
+                observation.windowGeneration, observation.foregroundPackage, now)
+                ?.takeIf { it.frame.frameSequence == observation.view.frameSequence &&
+                    it.frame.capturedAtMs == observation.view.capturedAtMs }
+        }
+        val screenConflict = screenTurn != null && obs != null &&
+            (screenTurn.potMinor != obs.potChips ||
+                screenTurn.actions.map { it.name }.toSet() != obs.view.legalActions.map { it.name }.toSet())
+        val stableControlStrip = !screenConflict && tiedToCurrent && obs != null && actionStrip != null &&
             actionStrip.status == ActionStripStatus.STABLE_DIAGNOSTIC &&
             actionStrip.frameSequence == obs.view.frameSequence &&
             actionStrip.stable.isNotEmpty() &&
@@ -244,7 +253,7 @@ object OnDeviceAutonomousRuntime {
                 stopped = OperatorStopStore.isStopped(context),
                 visual = visualState,
                 actionLabelsStable = stableControlStrip,
-                actionLabelsConsistent = actionStrip?.status != ActionStripStatus.REJECTED
+                actionLabelsConsistent = !screenConflict && actionStrip?.status != ActionStripStatus.REJECTED
             ))
         }
         val awaitingEffect = loop.status().state == AutoLoopState.WAITING_FOR_RESULT
