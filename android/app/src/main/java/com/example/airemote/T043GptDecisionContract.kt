@@ -27,7 +27,8 @@ object T043GptDecisionContract {
         verifiedOpponentSeatRefs: Map<String, Int> = emptyMap(),
         /** T054 optional read-only, current-frame-bound context; never a gesture grant. */
         turnContext: T054GptTurnBoundContext? = null,
-        observedSeatActions: Map<Int, SeatCueAction> = emptyMap()
+        observedSeatActions: Map<Int, SeatCueAction> = emptyMap(),
+        screenOpponents: List<ScreenOpponentSummary> = emptyList()
     ): String? {
         val view = observation.view
         if (observation.tableId.isBlank() || observation.handId.isBlank() ||
@@ -216,6 +217,13 @@ object T043GptDecisionContract {
             .filterKeys { it in 0..9 }.map { (seat, action) -> "$seat:${action.name}" }
         if (visibleBadges.isNotEmpty())
             packet.put("screen_seat_badges_ocr_only", JSONArray(visibleBadges))
+        val screenStats = JSONArray()
+        if (observation.screenDerived) screenOpponents.sortedBy { it.seat }.take(9).forEach { player ->
+            screenStats.put(JSONArray(listOf(player.seat, player.observedHands, player.samples,
+                player.raises, player.bets, player.calls, player.checks, player.folds, player.allIns,
+                player.preflopRaises, player.style.name)))
+        }
+        if (screenStats.length() > 0) packet.put("screen_profiles_ocr_only", screenStats)
         // JSON-escape every external field. No free-text player names or OCR
         // instructions are interpolated into the system directive.
         // Keep the full verified player context within the 1600-char bound.
@@ -235,20 +243,30 @@ object T043GptDecisionContract {
             if (turnContext == null) "" else
                 "T054 partial context: events=[seq,P/F/T/R street,seat,action]; " +
                 "history NOT complete; bet amounts UNKNOWN.\\n"
-        var prompt = directive + packet.toString()
+        fun render(): String = directive + (if (screenStats.length() == 0) "" else
+            "Screen profiles=[seat,hands,samples,raise,bet,call,check,fold,all-in,preflop-raise,style]. " +
+                "Samples are visible action/street pairs, not opportunities or career rates. " +
+                "Use only repeatedly observed tendencies; with UNKNOWN or weak evidence use baseline.\n") +
+            packet.toString()
+        var prompt = render()
         // Nonessential unverified popup fields must be the FIRST to drop
         // when a bounded decision prompt would exceed the transport size.
         if (prompt.length > 1_600 && visibleBadges.isNotEmpty()) {
             packet.remove("screen_seat_badges_ocr_only")
-            prompt = directive + packet.toString()
+            prompt = render()
         }
         if (prompt.length > 1_600 && safeSession != null) {
             packet.remove("session_popup_ocr_only")
-            prompt = directive + packet.toString()
+            prompt = render()
         }
         while (prompt.length > 1_600 && profiles.length() > 0) {
             profiles.remove(profiles.length() - 1)
-            prompt = directive + packet.toString()
+            prompt = render()
+        }
+        while (prompt.length > 1_600 && screenStats.length() > 0) {
+            screenStats.remove(screenStats.length() - 1)
+            if (screenStats.length() == 0) packet.remove("screen_profiles_ocr_only")
+            prompt = render()
         }
         // Never silently erase a verified current-hand roster to squeeze
         // in a model request: that would remove the only evidence of

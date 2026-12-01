@@ -395,6 +395,7 @@ object OnDeviceAutonomousRuntime {
     fun stop(reason: String = "STOP"): AutonomousLoopResult {
         LocalPlayerCheckPilot.stop(reason)
         OnDeviceOneWinVisualEffects.observer.clear()
+        OnDeviceScreenOpponentHistory.ledger.clear()
         modelProposals.clear()
         OnDeviceVerifiedGptTurnRequests.reset()
         OnDeviceOpponentPopupOcr.reset()

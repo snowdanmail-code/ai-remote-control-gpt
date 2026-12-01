@@ -136,6 +136,22 @@ object OnDeviceAutomaticOcr {
                                 FrameStore.confirmedTurnVisual, actions)
                         }
                         if (fusedPublished) {
+                            val profile = OnDeviceRealFrameRegions.activeProfile()
+                            val hero = OneWinPortraitHeroSeat.inferBottomSeat(profile)
+                            if (hero != null && !OperatorStopStore.isStopped(app) &&
+                                LiveGamePermissionGate.permitted() &&
+                                OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(expectedOrigin)) {
+                                val names = regions?.fields.orEmpty().filter { it.role == RealFieldRole.SEAT_NAME }
+                                    .mapNotNull { field -> field.seatIndex?.let { it to field.text } }.toMap()
+                                val board = frame.playerCardsAtCapture?.takeIf {
+                                    it.captureEpoch == ticket.captureEpoch &&
+                                        ticket.capturedAtMs - it.capturedAtMs in 0L..1_400L &&
+                                        it.minimumSimilarity >= .78 && it.hole.size == 2
+                                }?.community?.size
+                                if (FrameStore.latest === frame)
+                                    OnDeviceScreenOpponentHistory.ledger.observe(ticket, handNumber, board, hero, names,
+                                        fused?.takeIf { it.status == T048ReadingStatus.OBSERVED }?.actionBadges.orEmpty())
+                            } else OnDeviceScreenOpponentHistory.ledger.clear()
                             OnDeviceAuthorizedPlayerCycle.offerCapture(app, frame, ticket)
                             OnDeviceAutonomousRuntime.acceptScreenTurn(app, frame, ticket, handNumber)
                         }

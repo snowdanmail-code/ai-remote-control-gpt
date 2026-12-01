@@ -31,6 +31,7 @@ com.example.airemote.VisualOcrCheckScenarios
 com.example.airemote.VirtualChipDisplayScenarios
 com.example.airemote.OneWinBetEditorScenarios
 com.example.airemote.OneWinVisualActionEffectScenarios
+com.example.airemote.ScreenOpponentHistoryScenarios
 com.example.airemote.OperatorAutomationAuthorizationScenariosKt
 com.example.airemote.IncidentJournalScenarios
 com.example.airemote.IncidentJournalFieldsScenarios
