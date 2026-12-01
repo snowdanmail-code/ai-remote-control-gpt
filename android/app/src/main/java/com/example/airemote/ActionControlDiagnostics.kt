@@ -83,7 +83,7 @@ class ActionControlDiagnostics(
         val text = raw.trim().lowercase().replace(Regex("\\s+"), " ")
         return when (lane) {
             HeroControlLane.FOLD -> when (text) {
-                "fold", "сброс", "пас", "сбросить" -> ExactActionCandidate.FOLD
+                "fold", "фолд", "сброс", "пас", "сбросить" -> ExactActionCandidate.FOLD
                 else -> null
             }
             HeroControlLane.CHECK_CALL -> when (text) {

@@ -61,7 +61,7 @@ object LiveTapSafety {
         // Only exact visible labels from the actual target; color is not evidence.
         val normalized = label.trim().uppercase().replace(Regex("\\s+"), " ")
         return when (action) {
-            LiveAction.FOLD -> normalized in setOf("FOLD", "СБРОС", "ПАС")
+            LiveAction.FOLD -> normalized in setOf("FOLD", "ФОЛД", "СБРОС", "СБРОСИТЬ", "ПАС")
             LiveAction.CHECK -> normalized in setOf("CHECK", "ЧЕК", "ПРОПУСТИТЬ")
             LiveAction.CALL -> normalized in setOf("CALL", "КОЛЛ", "УРАВНЯТЬ", "ОТВЕТИТЬ") ||
                 VirtualChipDisplayParser.parseActionAmount(label, action) != null

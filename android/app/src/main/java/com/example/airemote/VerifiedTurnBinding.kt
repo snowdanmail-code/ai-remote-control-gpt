@@ -135,7 +135,10 @@ object VerifiedScreenProjection {
         fun y(n: Int): Int = viewport.contentTop + (n.toLong() * viewport.contentHeight / 1000L).toInt()
         val b = cue.measuredButton
         val left = x(b.left); val right = x(b.right)
-        val top = y(b.top); val bottom = y(b.bottom)
+        val top = y(b.top)
+        // Keep the usable interior of the measured button above Android's
+        // navigation gesture area. The transport's exclusion is unchanged.
+        val bottom = minOf(y(b.bottom), (viewport.displayHeight * 0.975).toInt())
         if (right <= left || bottom <= top) return null
         val area = VerifiedTapArea(left, top, right, bottom,
             (left + right) / 2, (top + bottom) / 2,

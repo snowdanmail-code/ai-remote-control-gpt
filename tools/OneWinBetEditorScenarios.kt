@@ -58,7 +58,7 @@ object OneWinBetEditorScenarios {
         val source = ScreenPokerTurnSource()
         val buttons = listOf(
             ActionStripCue(HeroControlLane.FOLD, ExactActionCandidate.FOLD,
-                NormalizedTextBox(19, 942, 331, 990), "FOLD"),
+                NormalizedTextBox(19, 942, 331, 990), "Фолд"),
             ActionStripCue(HeroControlLane.CHECK_CALL, ExactActionCandidate.CHECK,
                 NormalizedTextBox(344, 942, 656, 990), "CHECK"))
         fun capture(seq: Long, hand: String, board: List<String> = emptyList()): AutonomousObservation? {
