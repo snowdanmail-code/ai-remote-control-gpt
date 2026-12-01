@@ -40,8 +40,10 @@ object OneWinFreeSeatArrowDetector {
         }
         data class Match(val x: Int, val y: Int, val score: Double)
         val raw = mutableListOf<Match>()
-        for (y in 90..minOf(height - 45, (height * 84 / 100)) step 2) {
-            for (x in 21 until width - 21 step 2) {
+        // The scaled glyph can land between positions on a two-pixel grid.
+        // Keep the same correlation requirement and consider both parities.
+        for (y in 90..minOf(height - 45, (height * 84 / 100))) {
+            for (x in 21 until width - 21) {
                 if (gray[y * width + x] < 120) continue
                 var total = 0.0
                 var totalSq = 0.0

@@ -5,6 +5,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OneWinPreSeatJoinEvidenceTest {
+    @Test fun upperVacancyBetweenSamplingPointsIsDetected() {
+        // Icon-only greyscale patch (31x33) from the user's phone capture,
+        // after resize to the same width the capture worker uses.
+        val patch = java.util.Base64.getDecoder().decode(
+            "LzpAPTs8PT5AQEFDREVGRkZFRURDQUA/Pj48PUI9Lj5BPDs7PD4+QEFDREZGR0dHRkZEREJBQD49PDs8PzpBOzk6Oz0+P0FCREVHR0hISEdHRUVDQUA+PTw7OTg8OTg5OTs8PT9BQ0VGR0dJSUlIR0ZGREJBPz07Ojk3ODU4OTk6PD4/QUNFRkhISUtKSUhGRkRCQT89Ozo5Nzc2Nzg4Oj0+P0FDRUZISElLSklIRkZEQ0E/PTs6OTc2NTY4ODo8Pj9BQ0VGSEhJS0pJSEZGRENBPz07Ojk3NjQ2Nzg7PD8/QUNFR0hJSUtKSUhGRkVCQT89Ozo5NzU0Njc4Ozw/P0FERUZISExWTklIRkZEQ0E/PTw6OTc2NTY5Ozw+P0FDREVFR0l4y4lLSEZGRUNAPz08Ojk3NzY4Ojs9P0BCQ0NFRUdKofu2UEhGRkVDQUA+PTo5Nzc3OTo7PT5AQEFCRERFSKP+t01HRkZFREFAPz47OTg4Nzg5OTs8Pj9BQUJCQ0ah/LVNR0ZGREJAPz89Ojk4ODU2ODg6Oz0+QEBBQEBDnfWwSkRDQkA+PTw8Ozk4NzU0NTc3OTk7PT8/REY/QpnsqUU/REM+PTw7Ojk3NzQzNDU3Nzk5Ozw8QXSQW0aZ4qxJUox+RTk5OTk4NzUzMjIyNDU3ODk5OUOk2LKNv9vHj6fWtEo7OTk4NzU0MjIxMTM0NjY3Nzg8bLvT09XW1tPVw3dAOjg4NzY0MzExMTEzMzU1Nzc2OT1pt9DOzs7Pu3VAOzk4NzY0MzIwMDAwMjI0NDY3NzY1Omitw8bFtHFAOTk4NzU0MzIxLy4wMDIyNDQ1Nzc2NTQ6YqG7rG07ODc3NjU1NDMyMS8uLS8wMTIyMzQ0NjY0NThZg2Q9Nzc2NDQ0MzIxMDAtLSwtLjAxMTEzMzU0MzMzNDw3NTU1NDMzMjIxMC8uLCwrKywuMDAvMDE3NTU2Njg4Njc2Njc2MDAwLy4tLSwsKiorKywsLS0yZHV2dnZ4eHV3dXV2ZzstLSwsKysqKikqKikqKisrM26CgICAgYB+gH59fnA7KysqKikpKCgpKiopKSkqKis0Ojo6Ojs6OTo5ODczLSsqKSkpKSgoKSoqKioqKSopKSopKSkrKysrKysrKioqKikpKSkoKCkqKyoqKioqKiorKioqKysrKysrKyoqKiopKSoqKSgvKysrKyssKywrKyoqKisrKysrKysrKysrKiosKyssSS4sKysrKywsKysrKysrKysrKysrKyssLCsrLCwtP1JDLywrKiorLCsrKysrKysrKysrKysrLCwsLCwuPU5DTUMyKykpKisqKisrKysrKysrKysrKywsLCswQE5I")
+        val width = 354
+        val height = 766
+        val pixels = IntArray(width * height) { 0xff383838.toInt() }
+        for (i in patch.indices) {
+            val gray = patch[i].toInt() and 255
+            pixels[(121 + i / 31) * width + 161 + i % 31] =
+                0xff000000.toInt() or (gray * 0x010101)
+        }
+        val markers = OneWinFreeSeatArrowDetector.detect(pixels, width, height)
+        val top = markers.single { it.bounds.centerX() in 485..510 &&
+            it.bounds.centerY() in 170..190 }
+        assertNotNull(OneWinVacantSeatGeometry.slotFor(top))
+        val agreement = OneWinFreeSeatAgreement()
+        val frame = OcrFrameTicket(1, 1, 1000, "example.virtual.lobby", 1)
+        assertTrue(agreement.observe(frame, markers).isEmpty())
+        assertNotNull(OneWinVacantSeatGeometry.choose(
+            agreement.observe(frame.copy(frameSequence = 2, capturedAtMs = 1500), markers)))
+    }
+
     private fun line(text: String, x: Int, y: Int, width: Int = 260,
                      height: Int = 24) = PositionedOcrLine(
         text, NormalizedTextBox(x, y, x + width, y + height))

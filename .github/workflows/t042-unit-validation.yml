@@ -77,8 +77,8 @@ jobs:
             android/app/build/test-results/testDebugUnitTest/*.xml
             android/app/build/reports/tests/testDebugUnitTest/
 
-  # Only the approved same-repository Code 109 draft branch may produce a signed candidate.
-  signed-code109-candidate:
+  # Only the approved same-repository Code 110 draft branch may produce a signed candidate.
+  signed-code110-candidate:
     needs: unit-validation
     if: >-
       ${{ github.repository == 'snowdanmail-code/ai-remote-control-gpt' &&
@@ -129,7 +129,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Stage prototype versionCode 109 (no tracked source mutation)
+      - name: Stage prototype versionCode 110 (no tracked source mutation)
         shell: bash
         run: |
           python3 - <<'PYCODE'
@@ -138,9 +138,9 @@ jobs:
           s = p.read_text()
           assert s.count('versionCode = 75') == 1
           assert s.count('versionName = "2.14.41-in-app-oauth-hardening"') == 1
-          s = s.replace('versionCode = 75', 'versionCode = 109', 1)
+          s = s.replace('versionCode = 75', 'versionCode = 110', 1)
           s = s.replace('versionName = "2.14.41-in-app-oauth-hardening"',
-                        'versionName = "2.14.41-operator-console-code109"', 1)
+                        'versionName = "2.14.41-operator-console-code110"', 1)
           p.write_text(s)
           PYCODE
       - name: Build signed APK after successful validation
@@ -161,21 +161,21 @@ jobs:
             --baseline-package com.example.airemote.dev \
             --baseline-version-code 104 \
             --baseline-cert-sha256 511567f44b5e527b8b388d0ea2a66ad30725a856ef76670c027b88c25007cd2c \
-            --report artifacts/Code109-upgrade-verification.json
+            --report artifacts/Code110-upgrade-verification.json
           python3 - <<'PYCODE'
           import json, os
           from pathlib import Path
-          v = json.loads(Path('artifacts/Code109-upgrade-verification.json').read_text())
-          assert v['version_code'] == 109
+          v = json.loads(Path('artifacts/Code110-upgrade-verification.json').read_text())
+          assert v['version_code'] == 110
           assert v['package'] == 'com.example.airemote.dev'
           v['source_commit'] = os.environ['GITHUB_SHA']
-          with open('artifacts/Code109-upgrade-verification.json', 'w') as report:
+          with open('artifacts/Code110-upgrade-verification.json', 'w') as report:
               json.dump(v, report, indent=2)
               report.write('\n')
           PYCODE
-          cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/AI-Remote-Control-GPT-Operator-Console-Code109.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/AI-Remote-Control-GPT-Operator-Console-Code110.apk
           cd artifacts
-          sha256sum AI-Remote-Control-GPT-Operator-Console-Code109.apk > AI-Remote-Control-GPT-Operator-Console-Code109.apk.sha256
+          sha256sum AI-Remote-Control-GPT-Operator-Console-Code110.apk > AI-Remote-Control-GPT-Operator-Console-Code110.apk.sha256
       - name: Build instrumentation APK with the same signing identity
         working-directory: android
         env:
@@ -217,38 +217,38 @@ jobs:
           emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = '36'
-            bash tools/run_snowden_upgrade.sh upgrade/baseline/AI-Remote-Control-GPT-Operator-Console-Code104.apk android/app/build/outputs/apk/debug/app-debug.apk > artifacts/Code109-device-upgrade.log
-            grep -F 'Verified in-place upgrade 104 -> 109' artifacts/Code109-device-upgrade.log
-            adb shell pm clear com.example.airemote.dev > artifacts/Code109-device-reset.log
-            grep -Fx Success artifacts/Code109-device-reset.log
+            bash tools/run_snowden_upgrade.sh upgrade/baseline/AI-Remote-Control-GPT-Operator-Console-Code104.apk android/app/build/outputs/apk/debug/app-debug.apk > artifacts/Code110-device-upgrade.log
+            grep -F 'Verified in-place upgrade 104 -> 110' artifacts/Code110-device-upgrade.log
+            adb shell pm clear com.example.airemote.dev > artifacts/Code110-device-reset.log
+            grep -Fx Success artifacts/Code110-device-reset.log
             adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am start -W -n com.example.airemote.dev/com.example.airemote.MainActivity
-            adb shell am instrument -w -r -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/Code109-device-test.log
-            adb logcat -d -s Code104Lab:I > artifacts/Code109-device-input.log || true
-            for screen in home journal settings training lab; do if adb shell run-as com.example.airemote.dev test -s "cache/snowden-ui-evidence/$screen.png"; then adb exec-out run-as com.example.airemote.dev cat "cache/snowden-ui-evidence/$screen.png" > "artifacts/Code109-device-$screen.png"; fi; done
-            grep -F 'OK (1 test)' artifacts/Code109-device-test.log
-            ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' artifacts/Code109-device-test.log
+            adb shell am instrument -w -r -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/Code110-device-test.log
+            adb logcat -d -s Code104Lab:I > artifacts/Code110-device-input.log || true
+            for screen in home journal settings training lab; do if adb shell run-as com.example.airemote.dev test -s "cache/snowden-ui-evidence/$screen.png"; then adb exec-out run-as com.example.airemote.dev cat "cache/snowden-ui-evidence/$screen.png" > "artifacts/Code110-device-$screen.png"; fi; done
+            grep -F 'OK (1 test)' artifacts/Code110-device-test.log
+            ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' artifacts/Code110-device-test.log
       - name: Preserve Android execution evidence even if failed
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: code109-device-test-evidence
+          name: code110-device-test-evidence
           if-no-files-found: warn
           path: |
-            artifacts/Code109-device-*.log
-            artifacts/Code109-device-*.png
-            artifacts/Code109-upgrade-verification.json
-            artifacts/AI-Remote-Control-GPT-Operator-Console-Code109.apk.sha256
+            artifacts/Code110-device-*.log
+            artifacts/Code110-device-*.png
+            artifacts/Code110-upgrade-verification.json
+            artifacts/AI-Remote-Control-GPT-Operator-Console-Code110.apk.sha256
       - name: Save the validated APK for device testing
         uses: actions/upload-artifact@v4
         with:
-          name: snowden-code109-android-test-apk
+          name: snowden-code110-android-test-apk
           retention-days: 14
           if-no-files-found: error
           path: |
-            artifacts/AI-Remote-Control-GPT-Operator-Console-Code109.apk
-            artifacts/AI-Remote-Control-GPT-Operator-Console-Code109.apk.sha256
-            artifacts/Code109-upgrade-verification.json
+            artifacts/AI-Remote-Control-GPT-Operator-Console-Code110.apk
+            artifacts/AI-Remote-Control-GPT-Operator-Console-Code110.apk.sha256
+            artifacts/Code110-upgrade-verification.json
       - name: Erase private signing key
         if: always()
         shell: bash
