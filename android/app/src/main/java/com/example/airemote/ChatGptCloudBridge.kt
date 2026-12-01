@@ -677,6 +677,8 @@ object ChatGptCloudBridge {
         val startedAt = SystemClock.elapsedRealtime()
         Thread({
             var phase = ChatGptCloudStep.SESSION
+            var reply: CloudTextReply? = null
+            var failure: String? = null
             try {
                 if (!stillNeeded()) return@Thread
                 cloudDiagnostic(generation, "CLOUD_SESSION: проверяется сеанс")
@@ -720,7 +722,7 @@ object ChatGptCloudBridge {
                         "модель ${modelReadyAt - tokenReadyAt} мс · " +
                         "ответ ${receivedAt - modelReadyAt} мс"
                     cloudDiagnostic(generation, "CLOUD_OK: завершён ответ модели $slug · $timing")
-                    completed(CloudTextReply(slug, answer, receivedAt, timing), null)
+                    reply = CloudTextReply(slug, answer, receivedAt, timing)
                 }
             } catch (ex: Exception) {
                 if (generation == operations.generation()) {
@@ -733,10 +735,13 @@ object ChatGptCloudBridge {
                     val elapsed = SystemClock.elapsedRealtime() - startedAt
                     val diagnostic = "$usefulMessage · ${elapsed} мс"
                     cloudDiagnostic(generation, diagnostic)
-                    completed(null, diagnostic)
+                    failure = diagnostic
                 }
             } finally {
                 operations.finishRequest()
+            }
+            if (generation == operations.generation() && stillNeeded()) {
+                completed(reply, failure)
             }
         }, "chatgpt-inference").start()
         return true

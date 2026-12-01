@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.os.Bundle
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -21,8 +22,22 @@ class SnowdenTrainingActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var cards: TextView
     private lateinit var statistics: TextView
+    private lateinit var chart: SnowdenTrainingChart
+    private lateinit var moves: TextView
     private lateinit var core: SnowdenCoreView
-    private val timeout = Runnable { finishTurn("Время ожидания истекло. Учебное действие отменено.") }
+    private var requestStarted = 0L
+    private val watchRequest = object : Runnable {
+        override fun run() {
+            val id = current ?: return
+            when {
+                !SnowdenTrainingRun.isActive(id) || !OperatorStopStore.isStopped(this@SnowdenTrainingActivity) ||
+                    FrameStore.isCapturing -> finishTurn("Учебная раздача остановлена.")
+                SystemClock.elapsedRealtime() - requestStarted >= SnowdenTrainingRun.MAX_REPLY_MS ->
+                    finishTurn("Время ожидания истекло. Учебное действие отменено.")
+                else -> handler.postDelayed(this, 200L)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,8 +70,11 @@ class SnowdenTrainingActivity : Activity() {
             text = value
             isAllCaps = false
             minHeight = dp(48)
+            setTextColor(Color.WHITE)
+            backgroundTintList = null
+            setBackgroundResource(R.drawable.snowden_training_button)
             setOnClickListener { onClick() }
-            parent.addView(this, LinearLayout.LayoutParams(-1, -2))
+            parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
         button("STOP  ·  Прекратить все действия", root) {
             OperatorStopStore.stop(applicationContext)
@@ -67,13 +85,18 @@ class SnowdenTrainingActivity : Activity() {
             setTextColor(Color.WHITE)
         }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        label("Учебный стол", 25f)
+        label("Учебный стол", 25f).setTypeface(null, Typeface.BOLD)
+        label("Виртуальные фишки · один соперник по сценарию · до 4 запросов за раздачу", 14f)
+            .setTextColor(0xffa7bcd2.toInt())
         core = SnowdenCoreView(this)
         content.addView(core, LinearLayout.LayoutParams(-1, dp(200)))
         statistics = label("", 15f)
-        cards = label("Холдем · ривер · один соперник", 18f)
+        cards = label("Холдем · префлоп, флоп, тёрн и ривер", 18f)
+        moves = label("", 14f)
         status = label("Для раздачи нужны разрешение на запросы ChatGPT, включённый STOP и выключенный захват.", 15f)
-        deal = button("Раздать и запросить ход ChatGPT") { startTurn() }
+        deal = button("Раздать и запросить ходы ChatGPT") { startHand() }
+        chart = SnowdenTrainingChart(this)
+        content.addView(chart, LinearLayout.LayoutParams(-1, dp(155)).apply { topMargin = dp(16) })
         button("Вернуться на главную") { finish() }
         refreshStatistics()
     }
@@ -85,41 +108,67 @@ class SnowdenTrainingActivity : Activity() {
     private fun refreshStatistics() {
         statistics.text = "Раздач: ${progress.getLong("hands", 0)} · " +
             "Результат: ${progress.getLong("chips", 0)} фишек"
+        chart.balances = recentBalances()
     }
 
-    private fun startTurn() {
+    private fun recentBalances(): List<Long> = progress.getString("recent_balances", null)
+        .orEmpty().split(',').mapNotNull(String::toLongOrNull).takeLast(20)
+
+    private fun saveResult(change: Int): Boolean {
+        val total = progress.getLong("chips", 0) + change
+        return progress.edit()
+            .putLong("hands", progress.getLong("hands", 0) + 1)
+            .putLong("chips", total)
+            .putString("recent_balances", (recentBalances() + total).takeLast(20).joinToString(","))
+            .commit()
+    }
+
+    private fun startHand() {
         if (current != null) return
         if (!OperatorStopStore.isStopped(this) || FrameStore.isCapturing) {
             status.text = "Включите STOP и завершите захват перед учебной раздачей."
             return
         }
-        val hand = SnowdenTrainingHand(Random.nextInt())
+        moves.text = ""
+        requestTurn(SnowdenTrainingHand(Random.nextInt()))
+    }
+
+    private fun requestTurn(hand: SnowdenTrainingHand) {
+        if (!OperatorStopStore.isStopped(this) || FrameStore.isCapturing) {
+            finishTurn("Учебная раздача остановлена.")
+            return
+        }
         val started = SystemClock.elapsedRealtime()
         val id = SnowdenTrainingRun.start()
         current = id
+        requestStarted = started
         deal.isEnabled = false
-        cards.text = "Ваши карты  ${hand.hero.joinToString("  ")}\n" +
-            "Стол  ${hand.board.joinToString("  ")}\nБанк ${hand.pot} · Колл ${hand.call}"
+        cards.text = "${hand.street.title} · Банк ${hand.pot} · Колл ${hand.call}\n" +
+            "Ваши карты  ${hand.hero.joinToString("  ")}\n" +
+            "Стол  ${hand.board.joinToString("  ").ifEmpty { "карты ещё не открыты" }}"
         status.text = "ChatGPT выбирает ход…"
         core.state = SnowdenCoreView.State.WORKING
-        handler.postDelayed(timeout, 45_000L)
+        handler.postDelayed(watchRequest, 200L)
         ChatGptCloudBridge.askTrainingDecision(applicationContext, hand.prompt(id),
             { SnowdenTrainingRun.isActive(id) }) { reply, error ->
             runOnUiThread {
                 if (current != id || isFinishing || isDestroyed) return@runOnUiThread
                 val elapsed = SystemClock.elapsedRealtime() - started
-                val action = SnowdenTrainingRun.consume(id, reply, elapsed)
+                val action = SnowdenTrainingRun.consume(id, reply, elapsed, hand.actions)
                 if (action == null || !OperatorStopStore.isStopped(this) || FrameStore.isCapturing) {
                     finishTurn(error ?: "Ход отклонён. Сессия остановлена или ответ не прошёл проверку.")
                     return@runOnUiThread
                 }
-                val change = hand.resolve(action)
-                val saved = progress.edit().putLong("hands", progress.getLong("hands", 0) + 1)
-                    .putLong("chips", progress.getLong("chips", 0) + change).commit()
-                if (saved) {
-                    if (action == LiveAction.CALL) cards.append("\nСоперник  ${hand.opponent.joinToString("  ")}")
+                val step = checkNotNull(hand.apply(action))
+                moves.append("${step.street.title} · ${step.action.name} · ${elapsed} мс\n")
+                handler.removeCallbacks(watchRequest)
+                val result = hand.result
+                if (result == null) {
+                    requestTurn(hand)
+                } else if (saveResult(result.change)) {
+                    if (result.showdown) cards.append("\nСоперник  ${hand.opponent.joinToString("  ")}")
                     refreshStatistics()
-                    finishTurn("ChatGPT: ${action.name} · ${elapsed} мс · фишки: ${"%+d".format(change)}")
+                    finishTurn("Раздача завершена · ${"%+d".format(result.change)} фишек")
                 } else finishTurn("Ошибка сохранения учебной раздачи.")
             }
         }
@@ -128,7 +177,7 @@ class SnowdenTrainingActivity : Activity() {
     private fun finishTurn(message: String) {
         current?.let { SnowdenTrainingRun.cancel(it) }
         current = null
-        handler.removeCallbacks(timeout)
+        handler.removeCallbacks(watchRequest)
         status.text = message
         core.state = SnowdenCoreView.State.STOPPED
         deal.isEnabled = true
