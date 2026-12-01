@@ -258,6 +258,21 @@ data class OneWinLobbyTableChoice(
 )
 
 object OneWinCashLobbySelector {
+    /** Only a row seen in both frames can supply a tap location. */
+    fun stableRows(previous: List<OneWinCashLobbyTable>,
+                   current: List<OneWinCashLobbyTable>): List<OneWinCashLobbyTable> {
+        return current.filter { row ->
+            previous.count { old ->
+                old.label == row.label && old.occupiedSeats == row.occupiedSeats &&
+                    old.totalSeats == row.totalSeats && old.smallBlindCents == row.smallBlindCents &&
+                    old.bigBlindCents == row.bigBlindCents && old.minBuyInCents == row.minBuyInCents &&
+                    old.maxBuyInCents == row.maxBuyInCents &&
+                    abs(old.buyInOcrBox.centerX() - row.buyInOcrBox.centerX()) <= 12 &&
+                    abs(old.buyInOcrBox.centerY() - row.buyInOcrBox.centerY()) <= 12
+            } == 1
+        }
+    }
+
     fun choose(tables: List<OneWinCashLobbyTable>,
                limits: OneWinCashTableLimits?): OneWinLobbyTableChoice? {
         if (limits?.valid() != true) return null

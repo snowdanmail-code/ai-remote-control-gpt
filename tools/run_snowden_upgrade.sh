@@ -63,7 +63,7 @@ grep -q 'name="y_fraction" value="0.31"' <<< "$before"
 adb install -r "$new_apk"
 new_launch="$(adb shell am start -W -n "$main" | tr -d '\r')"
 grep -qx 'Status: ok' <<< "$new_launch"
-adb shell dumpsys package "$app" | grep -F 'versionCode=107' > /dev/null
+adb shell dumpsys package "$app" | grep -F 'versionCode=108' > /dev/null
 test "$(preferences)" = "$before"
 adb shell am force-stop "$app"
 adb exec-out run-as "$app" cat databases/hand_learning_v1.db > "$fixture_dir/after.db"
@@ -79,4 +79,4 @@ with sqlite3.connect(sys.argv[1]) as db:
     print("Retained SQLite rows; schema version", db.execute("PRAGMA user_version").fetchone()[0])
 PYCODE
 sha256sum "$new_apk"
-echo 'Verified in-place upgrade 104 -> 107, STOP, overlay position, training preferences and SQLite rows intact'
+echo 'Verified in-place upgrade 104 -> 108, STOP, overlay position, training preferences and SQLite rows intact'

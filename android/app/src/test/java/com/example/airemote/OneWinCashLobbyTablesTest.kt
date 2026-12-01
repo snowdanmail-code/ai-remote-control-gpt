@@ -42,6 +42,21 @@ class OneWinCashLobbyTablesTest {
         line("0.01$/0.02$", 737, 579, 215)
     )
 
+    @Test fun stableEligibleRowSurvivesChangesElsewhereInLobby() {
+        val first = OneWinCashLobbyParser.read(screenshotOcr()).tables
+        val target = first.single { it.label.startsWith("Lubbock") }
+        val second = listOf(first.first().copy(occupiedSeats = 4), target.copy(averagePotCents = 77L))
+        val stable = OneWinCashLobbySelector.stableRows(first, second)
+        assertEquals(1, stable.size)
+        assertEquals(target.label,
+            OneWinCashLobbySelector.choose(stable, OneWinCashTableLimits(2, 80))?.table?.label)
+        assertTrue(OneWinCashLobbySelector.stableRows(first,
+            listOf(target.copy(occupiedSeats = target.totalSeats))).isEmpty())
+        val moved = target.buyInOcrBox.copy(top = target.buyInOcrBox.top + 40,
+            bottom = target.buyInOcrBox.bottom + 40)
+        assertTrue(OneWinCashLobbySelector.stableRows(first, listOf(target.copy(buyInOcrBox = moved))).isEmpty())
+    }
+
     @Test fun decorativeSymbolsDoNotChangeLobbyAmounts() {
         val original = OneWinCashLobbyParser.read(screenshotOcr())
         for (glyph in listOf("", "€", "₽", "₴")) {

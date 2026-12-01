@@ -107,7 +107,8 @@ object OnDeviceOperatorLiveTrace {
         val gpt = OnDeviceVerifiedGptTurnRequests.status()
         // Only enum phases are read from screen navigation / profile workflows.
         // Table titles, popup text and player nicknames never enter the timeline.
-        val lobbyPhase = OnDeviceCashLobbySelection.status().phase.name
+        val lobbyStatus = OnDeviceCashLobbySelection.status()
+        val lobbyPhase = lobbyStatus.phase.name
         val seatingPhase = OnDeviceOneWinPreSeatScanner.current().phase.name
         val profilePhase = OnDeviceOpponentProfileSweep.status().phase.name
         val studyPhase = OnDeviceOneWinPostSeatStudy.status().phase.name
@@ -123,7 +124,9 @@ object OnDeviceOperatorLiveTrace {
         changed("Экранный ход", screenTurn?.actions?.joinToString { it.name }
             ?: "Нет свежего активного хода", now)
         changed("Экранный результат", OnDeviceOneWinVisualEffects.observer.status(), now)
-        changed("Поиск стола", lobbyPhase, now)
+        changed("Поиск стола", "$lobbyPhase · ${lobbyStatus.description}", now)
+        if (lobbyStatus.phase == CashLobbySelectionPhase.WAITING_LOBBY)
+            changed("Распознавание лобби", OnDeviceOneWinCashLobby.diagnosticStatus(), now)
         changed("Посадка", seatingPhase, now)
         changed("Профили соперников", profilePhase, now)
         changed("Изучение соперников", studyPhase, now)

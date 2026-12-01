@@ -324,7 +324,12 @@ object OnDeviceCashLobbySelection {
                 "Получен новый участок списка после свайпа")
         }
         if (current.phase != CashLobbySelectionPhase.WAITING_LOBBY) return
-        if (!sortAttempted) {
+        if (choice == null && !lobby.wholePageStable) {
+            current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY,
+                "Часть списка меняется. Ждём подтверждённый стол в пределах лимитов")
+            return
+        }
+        if (choice == null && !sortAttempted) {
             sortAttempted = true
             submitNavigation(context, OneWinCashLobbyNavAction.OPEN_SORT,
                 lobby.sourcePackage, lobby.captureEpoch, lobby.windowGeneration,
