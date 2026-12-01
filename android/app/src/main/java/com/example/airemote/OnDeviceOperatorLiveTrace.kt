@@ -124,7 +124,7 @@ object OnDeviceOperatorLiveTrace {
         changed("Экранный ход", screenTurn?.actions?.joinToString { it.name }
             ?: "Нет свежего активного хода", now)
         changed("Экранный результат", OnDeviceOneWinVisualEffects.observer.status(), now)
-        changed("Поиск стола", "$lobbyPhase · ${lobbyStatus.description}", now)
+        changed("Поиск стола", "$lobbyPhase · ${lobbyStatus.message}", now)
         if (lobbyStatus.phase == CashLobbySelectionPhase.WAITING_LOBBY)
             changed("Распознавание лобби", OnDeviceOneWinCashLobby.diagnosticStatus(), now)
         changed("Посадка", seatingPhase, now)
