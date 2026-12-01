@@ -120,6 +120,12 @@ object OnDeviceAutomaticOcr {
                                 fusedAt - ticket.capturedAtMs in 0L..1_500L
                         }) {
                             FrameStore.lastSeatRound = fused
+                            val actions = FrameStore.lastActionStrip?.takeIf {
+                                it.frameSequence == ticket.frameSequence &&
+                                    it.status == ActionStripStatus.STABLE_DIAGNOSTIC
+                            }?.stable?.map { it.action }?.toSet().orEmpty()
+                            OnDeviceOneWinVisualEffects.publishTurn(ticket, fusedAt, fused,
+                                FrameStore.confirmedTurnVisual, actions)
                         }
                         if (fusedPublished && fused != null && !OperatorStopStore.isStopped(app)) {
                             OnDeviceOneWinVisualEffects.observer.observe(
