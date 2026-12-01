@@ -277,7 +277,17 @@ object OnDeviceAutonomousRuntime {
             captureActive = FrameStore.isCapturing,
             externalAutomationAllowed = LiveGamePermissionGate.permitted())
         // STOP can occur without waiting for this synchronized method to finish.
-        if (controller === loop) lastStatus = result
+        if (controller === loop) {
+            if (awaitingEffect && result.state == AutoLoopState.CONFIRMED) {
+                // A confirmed effect closes this turn. Start collecting evidence
+                // for the next turn without carrying over the old identity or
+                // requiring another inactive frame after the game has advanced.
+                identityBinding?.reset()
+                turnTimeline.reset("Ход подтверждён; ожидание новых кадров")
+                latestTurnCycle = turnTimeline.snapshot(now)
+            }
+            lastStatus = result
+        }
         return lastStatus
     }
 
