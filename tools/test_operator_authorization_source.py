@@ -56,11 +56,15 @@ class OperatorAuthorizationSourceTest(unittest.TestCase):
 
     def test_capture_passes_only_the_currently_approved_lobby_target(self):
         ui = (BASE / 'MainActivity.kt').read_text()
-        handoff = ui.split('if (requestCode != projectionRequest) return', 1)[1]
+        handoff = ui.split('if (!guided && requestCode != projectionRequest) return', 1)[1]
         handoff = handoff.split('startForegroundService(request)', 1)[0]
         self.assertIn('!CaptureObservationMode.isSpectator() && LiveGamePermissionGate.permitted()', handoff)
         self.assertIn('putExtra(CaptureService.EXTRA_APPROVED_LOBBY_PACKAGE, LiveGamePermissionGate.packageName())',
                       handoff)
+        self.assertLess(handoff.index('resultCode != RESULT_OK'),
+                        handoff.index('grantForVerifiedEnvironment(launch.target.pkg'))
+        self.assertLess(handoff.index('launch.stopRevision != OperatorStopStore.revision()'),
+                        handoff.index('grantForVerifiedEnvironment(launch.target.pkg'))
         service = (BASE / 'CaptureService.kt').read_text()
         capture_start = service.split('private fun startCapture(intent: Intent)', 1)[1]
         lobby = capture_start.index('OnDeviceCashLobbySelection.start(applicationContext)')

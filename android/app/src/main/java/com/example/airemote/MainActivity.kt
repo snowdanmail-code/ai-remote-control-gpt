@@ -24,7 +24,8 @@ class MainActivity : Activity() {
     private val guidedAccessibilityRequest = 510
     private data class LaunchTarget(val label: String, val pkg: String, val intent: Intent)
     private enum class LaunchStep { ACCESSIBILITY, STOPPING_CAPTURE, CONSENT, STARTING_CAPTURE }
-    private data class GuidedLaunch(val target: LaunchTarget, val step: LaunchStep, val deadline: Long = 0)
+    private data class GuidedLaunch(val target: LaunchTarget, val step: LaunchStep,
+                                    val deadline: Long = 0, val stopRevision: Long = 0)
     private var guidedLaunch: GuidedLaunch? = null
     private val ocrConsensus = OcrDiagnosticConsensus()
     private val identityGuard = TableHandIdentityGuard()
@@ -1459,15 +1460,14 @@ class MainActivity : Activity() {
         val stopped = OperatorStopStore.stop(this)
         stopCapture()
         if (!stopped || !CaptureObservationMode.select(CaptureRole.PLAYER,
-                FrameStore.isCapturing, OperatorStopStore.isStopped(this)) ||
-            !OperatorStopStore.armFromOperator(this)) {
+                FrameStore.isCapturing, OperatorStopStore.isStopped(this))) {
             guidedLaunch = null
             status.text = "Не удалось разрешить новую сессию."
             return
         }
         updateArmStatus()
         guidedLaunch = GuidedLaunch(target, LaunchStep.STOPPING_CAPTURE,
-            SystemClock.elapsedRealtime() + 8_000L)
+            SystemClock.elapsedRealtime() + 8_000L, OperatorStopStore.revision())
         status.text = "Подготовка новой сессии для ${target.label}"
         advanceGuidedLaunch()
     }
@@ -1475,8 +1475,9 @@ class MainActivity : Activity() {
     private fun advanceGuidedLaunch() {
         val launch = guidedLaunch ?: return
         if (launch.step != LaunchStep.STOPPING_CAPTURE && launch.step != LaunchStep.STARTING_CAPTURE) return
-        if (OperatorStopStore.isStopped(this) || !LiveForegroundProbe.connected() ||
-            SystemClock.elapsedRealtime() >= launch.deadline) {
+        if (launch.stopRevision != OperatorStopStore.revision() || !LiveForegroundProbe.connected() ||
+            SystemClock.elapsedRealtime() >= launch.deadline ||
+            launch.step == LaunchStep.STARTING_CAPTURE && OperatorStopStore.isStopped(this)) {
             guidedLaunch = null
             stopCapture()
             status.text = "Запуск прерван. Проверь службу управления и запусти сессию снова."
@@ -1484,6 +1485,12 @@ class MainActivity : Activity() {
         }
         if (launch.step == LaunchStep.STOPPING_CAPTURE) {
             if (!OnDeviceCaptureLifecycle.gate.mayRequestNewCapture()) return
+            if (!OperatorStopStore.armFromOperator(this, launch.stopRevision)) {
+                guidedLaunch = null
+                status.text = "Сессия остановлена или не разрешена."
+                return
+            }
+            updateArmStatus()
             guidedLaunch = launch.copy(step = LaunchStep.CONSENT)
             showCaptureDialog(guided = true)
             return
@@ -1659,6 +1666,21 @@ class MainActivity : Activity() {
         OnDeviceHandState.reset("Новый захват: фаза не установлена")
         OnDeviceStageBridge.reset("Новый захват")
         refreshHandState()
+        if (launch != null) {
+            if (launch.stopRevision != OperatorStopStore.revision()) {
+                guidedLaunch = null
+                status.text = "Сессия остановлена."
+                return
+            }
+            LiveGamePermissionGate.grantForVerifiedEnvironment(launch.target.pkg, platformExplicitlyPermits = true)
+            if (!LiveGamePermissionGate.permitted()) {
+                guidedLaunch = null
+                status.text = "Не удалось разрешить управление выбранным приложением."
+                return
+            }
+            guidedLaunch = launch.copy(step = LaunchStep.STARTING_CAPTURE,
+                deadline = SystemClock.elapsedRealtime() + 8_000L)
+        }
         val request = Intent(this, CaptureService::class.java).apply {
             action = CaptureService.ACTION_START
             putExtra(CaptureService.EXTRA_RESULT_CODE, resultCode)
@@ -1666,17 +1688,6 @@ class MainActivity : Activity() {
             if (!CaptureObservationMode.isSpectator() && LiveGamePermissionGate.permitted()) {
                 putExtra(CaptureService.EXTRA_APPROVED_LOBBY_PACKAGE, LiveGamePermissionGate.packageName())
             }
-        }
-        if (launch != null) {
-            LiveGamePermissionGate.grantForVerifiedEnvironment(launch.target.pkg, platformExplicitlyPermits = true)
-            if (!LiveGamePermissionGate.permitted()) {
-                guidedLaunch = null
-                status.text = "Не удалось разрешить управление выбранным приложением."
-                return
-            }
-            request.putExtra(CaptureService.EXTRA_APPROVED_LOBBY_PACKAGE, launch.target.pkg)
-            guidedLaunch = launch.copy(step = LaunchStep.STARTING_CAPTURE,
-                deadline = SystemClock.elapsedRealtime() + 8_000L)
         }
         try {
             startForegroundService(request)
