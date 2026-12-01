@@ -82,6 +82,15 @@ object OnDeviceAutonomousRuntime {
         return modelProposals.offer(candidate)
     }
 
+    /** Called by a trusted feed after its signed turn matches the current capture. */
+    @Synchronized fun continueAfterAutoSeat(context: Context, proof: ExternalTurnAttestation) {
+        if (controller != null || OperatorStopStore.isStopped(context) ||
+            !ChatGptCloudBridge.planUsageAuthorized(context)) return
+        if (OnDeviceCashLobbySelection.consumeAutoContinuation(proof)) {
+            startIfAuthorized(context)
+        }
+    }
+
     @Synchronized fun startIfAuthorized(context: Context): Boolean {
         val generationAtStart = stopGeneration.get()
         if (CaptureObservationMode.isSpectator() ||

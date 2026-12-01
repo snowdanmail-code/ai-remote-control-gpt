@@ -79,6 +79,7 @@ object OneWinCashLobbyLimitsStore {
 object OnDeviceCashLobbySelection {
     private var armed = false
     private var dispatched = false
+    private var pendingAutoContinuation = false
     private var pending: OneWinCashLobbyEntryTicket? = null
     private var pendingNavigation: OneWinCashLobbyNavTicket? = null
     private var navSequence = 0L
@@ -97,6 +98,17 @@ object OnDeviceCashLobbySelection {
             CashLobbySelectionPhase.ENTRY_SUBMITTED, CashLobbySelectionPhase.STOPPED,
             CashLobbySelectionPhase.REJECTED, CashLobbySelectionPhase.EXPIRED,
             CashLobbySelectionPhase.SCAN_EXHAUSTED)
+
+    /** One continuation for a lobby selection that actually opened a seat search. */
+    @Synchronized fun consumeAutoContinuation(proof: ExternalTurnAttestation): Boolean {
+        val origin = FrameStore.windowOrigin ?: return false
+        if (!pendingAutoContinuation || current.phase != CashLobbySelectionPhase.ENTRY_SUBMITTED ||
+            proof.packageName != origin.observedPackage || proof.epoch != origin.captureEpoch ||
+            proof.windowGeneration != origin.windowGeneration ||
+            !OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(origin)) return false
+        pendingAutoContinuation = false
+        return true
+    }
 
     @Synchronized fun onCaptureTick(nowMs: Long) {
         if (!scanning()) return
@@ -119,6 +131,7 @@ object OnDeviceCashLobbySelection {
     @Synchronized fun reset(reason: String = "STOP") {
         armed = false
         dispatched = false
+        pendingAutoContinuation = false
         pending = null
         pendingNavigation = null
         navSequence++
@@ -145,6 +158,7 @@ object OnDeviceCashLobbySelection {
         pending = null
         pendingNavigation = null
         dispatched = false
+        pendingAutoContinuation = false
         armed = true
         sortAttempted = false
         sorted = false
@@ -355,6 +369,7 @@ object OnDeviceCashLobbySelection {
                 armed = false
                 val seatingStarted = accepted && OnDeviceOneWinPreSeatScanner.start(
                     context, chooseSeat = true, expectedTable = choice.table)
+                pendingAutoContinuation = seatingStarted
                 current = CashLobbySelectionStatus(
                     if (seatingStarted) CashLobbySelectionPhase.ENTRY_SUBMITTED
                     else CashLobbySelectionPhase.REJECTED,

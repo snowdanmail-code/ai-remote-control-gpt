@@ -1116,7 +1116,8 @@ class MainActivity : Activity() {
             "Режим проекта: только виртуальные фишки, без пополнений и вывода.\n" +
             "Разрешайте управление, только если выбран именно 1win и правила " +
             "этой платформы допускают автоматизацию.\n\n" +
-            "После включения STOP остаётся доступным. Разрешение не заменяет " +
+            "После запуска захвата начнётся поиск стола по сохранённым лимитам. " +
+            "STOP остаётся доступным. Разрешение не заменяет " +
             "проверку карт, хода, размера ставки и точной кнопки. " +
             "Если здесь не 1win, сначала откройте 1win и вернитесь сюда за 20 секунд."
         AlertDialog.Builder(this)
@@ -1145,11 +1146,17 @@ class MainActivity : Activity() {
                 } else {
                     LiveGamePermissionGate.grantForVerifiedEnvironment(
                         requireNotNull(recent.packageName), platformExplicitlyPermits = true)
-                    status.text = if (LiveGamePermissionGate.permitted())
-                        "Транспорт касаний разрешён для ${recent.packageName}. " +
-                            "Теперь включите AUTO после запуска захвата. " +
-                            "До подтверждения каждого хода касаний не будет."
-                    else "Разрешение не удалось включить"
+                    status.text = if (!LiveGamePermissionGate.permitted()) {
+                        "Разрешение не удалось включить"
+                    } else if (OneWinCashLobbyLimitsStore.read(this) == null) {
+                        "Разрешение получено. Для поиска стола сохрани лимиты."
+                    } else if (!FrameStore.isCapturing) {
+                        "Разрешение получено. Запусти захват и открой лобби 1win."
+                    } else if (OnDeviceCashLobbySelection.start(this)) {
+                        "Поиск стола включён. Открой лобби 1win."
+                    } else {
+                        "Разрешение получено. Поиск стола пока недоступен."
+                    }
                 }
             }.show()
     }
@@ -1500,6 +1507,9 @@ class MainActivity : Activity() {
             action = CaptureService.ACTION_START
             putExtra(CaptureService.EXTRA_RESULT_CODE, resultCode)
             putExtra(CaptureService.EXTRA_DATA, data)
+            if (!CaptureObservationMode.isSpectator() && LiveGamePermissionGate.permitted()) {
+                putExtra(CaptureService.EXTRA_APPROVED_LOBBY_PACKAGE, LiveGamePermissionGate.packageName())
+            }
         }
         startForegroundService(request)
         status.text = "Захват запускается. Перейдите в разрешённую тестовую среду; вернитесь для просмотра кадра."

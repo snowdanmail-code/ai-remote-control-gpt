@@ -54,6 +54,35 @@ class OperatorAuthorizationSourceTest(unittest.TestCase):
         self.assertIn('(!autoConfirmMinimum || (okTapAttempted && okTapCompletedAtMs != null))', scanner)
         self.assertIn('postBuyInHero.observe(evidence', scanner)
 
+    def test_capture_passes_only_the_currently_approved_lobby_target(self):
+        ui = (BASE / 'MainActivity.kt').read_text()
+        handoff = ui.split('if (requestCode != projectionRequest) return', 1)[1]
+        handoff = handoff.split('startForegroundService(request)', 1)[0]
+        self.assertIn('!CaptureObservationMode.isSpectator() && LiveGamePermissionGate.permitted()', handoff)
+        self.assertIn('putExtra(CaptureService.EXTRA_APPROVED_LOBBY_PACKAGE, LiveGamePermissionGate.packageName())',
+                      handoff)
+        service = (BASE / 'CaptureService.kt').read_text()
+        capture_start = service.split('private fun startCapture(intent: Intent)', 1)[1]
+        lobby = capture_start.index('OnDeviceCashLobbySelection.start(applicationContext)')
+        self.assertLess(capture_start.index('FrameStore.beginActive(requestedEpoch)'), lobby)
+        self.assertLess(capture_start.index('LiveGamePermissionGate.packageName() == approvedLobbyPackage'), lobby)
+        self.assertNotIn('grantForVerifiedEnvironment', capture_start)
+
+    def test_automatic_handoff_consumes_only_verified_seating(self):
+        selector = (BASE / 'OnDeviceCashLobbySelection.kt').read_text()
+        handoff = selector.split('fun consumeAutoContinuation(', 1)[1]
+        handoff = handoff.split('fun onCaptureTick(', 1)[0]
+        self.assertIn('proof.windowGeneration != origin.windowGeneration', handoff)
+        self.assertLess(handoff.index('verifiedSeatedIn(origin)'), handoff.index('pendingAutoContinuation = false'))
+        runtime = (BASE / 'AutonomousAndroidRuntime.kt').read_text()
+        continuation = runtime.split('fun continueAfterAutoSeat(', 1)[1].split('fun startIfAuthorized', 1)[0]
+        self.assertIn('OperatorStopStore.isStopped(context)', continuation)
+        self.assertIn('ChatGptCloudBridge.planUsageAuthorized(context)', continuation)
+        for path in ('OnDeviceAuthorizedPlayerCycle.kt', 'OnDeviceAuthorizedPlayerFeed.kt'):
+            feed = (BASE / path).read_text()
+            self.assertLess(feed.index('if (!result.accepted)'), feed.index('continueAfterAutoSeat(context, proof)'))
+        self.assertNotIn('continueAfterAutoSeat(', (BASE / 'OnDeviceAutomaticOcr.kt').read_text())
+
     def test_authorization_requires_recent_non_system_app(self):
         src = (BASE / 'OperatorAutomationAuthorization.kt').read_text()
         self.assertIn('MAX_RECENT_PACKAGE_AGE_MS: Long = 20_000L', src)

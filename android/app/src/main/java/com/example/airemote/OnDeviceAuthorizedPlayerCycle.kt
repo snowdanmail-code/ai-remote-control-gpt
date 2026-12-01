@@ -106,6 +106,7 @@ object OnDeviceAuthorizedPlayerCycle {
             AuthorizedCycleStage.FRAME_REJECTED, result.error)
         val observation = requireNotNull(result.observation)
         val proof = requireNotNull(result.sourceProof)
+        OnDeviceAutonomousRuntime.continueAfterAutoSeat(context, proof)
         val status = OnDeviceAutonomousRuntime.acceptVerifiedObservation(
             context, observation, proof)
         if (status.state == AutoLoopState.WAITING_FOR_DECISION)

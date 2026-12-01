@@ -26,6 +26,7 @@ class CaptureService : Service() {
         const val ACTION_STOP = "com.example.airemote.STOP_CAPTURE"
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_DATA = "resultData"
+        const val EXTRA_APPROVED_LOBBY_PACKAGE = "approvedLobbyPackage"
     }
 
     private var projection: MediaProjection? = null
@@ -544,6 +545,13 @@ class CaptureService : Service() {
                 "Захват прерван до завершения запуска или после STOP"
             }
             FrameStore.captureError = ""
+            // A capture request can carry the existing session's target. The
+            // selector still rechecks STOP, limits, package and current frames.
+            val approvedLobbyPackage = intent.getStringExtra(EXTRA_APPROVED_LOBBY_PACKAGE)
+            if (approvedLobbyPackage != null &&
+                LiveGamePermissionGate.packageName() == approvedLobbyPackage) {
+                OnDeviceCashLobbySelection.start(applicationContext)
+            }
             OnDeviceIncidentRecorder.record(applicationContext, IncidentCode.CAPTURE_STARTED,
                 captureEpoch = requestedEpoch)
         } catch (error: Exception) {

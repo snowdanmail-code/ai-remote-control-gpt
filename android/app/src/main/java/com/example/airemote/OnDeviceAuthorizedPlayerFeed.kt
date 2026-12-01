@@ -120,6 +120,7 @@ object OnDeviceAuthorizedPlayerFeed {
             SystemClock.elapsedRealtime(), OperatorStopStore.isStopped(context))
         if (!result.accepted)
             return PlayerFeedResult(PlayerFeedStatus.REJECTED, result.error)
+        OnDeviceAutonomousRuntime.continueAfterAutoSeat(context, proof)
         val loop = OnDeviceAutonomousRuntime.acceptVerifiedObservation(
             context.applicationContext, result.observation, result.sourceProof)
         if (loop.state == AutoLoopState.WAITING_FOR_DECISION)
