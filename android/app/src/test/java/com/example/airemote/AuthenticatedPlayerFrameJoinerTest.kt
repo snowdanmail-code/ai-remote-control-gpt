@@ -89,5 +89,11 @@ class AuthenticatedPlayerFrameJoinerTest {
         val verified=packet.copy(selectedBetHundredths=60,minBetHundredths=40,
             maxBetHundredths=100)
         assertTrue(adapter.combine(frame,stable,raise,verified,viewport,1100L,false).accepted)
+        val labeled = raise.copy(stable = raise.stable.dropLast(1) +
+            raise.stable.last().copy(observedText = "Ставка ₽0,60"))
+        assertTrue(adapter.combine(frame, stable, labeled, verified, viewport, 1100L, false).accepted)
+        val different = labeled.copy(stable = labeled.stable.dropLast(1) +
+            labeled.stable.last().copy(observedText = "Ставка 0.61"))
+        assertFalse(adapter.combine(frame, stable, different, verified, viewport, 1100L, false).accepted)
     }
 }

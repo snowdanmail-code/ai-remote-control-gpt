@@ -63,10 +63,12 @@ object LiveTapSafety {
         return when (action) {
             LiveAction.FOLD -> normalized in setOf("FOLD", "СБРОС", "ПАС")
             LiveAction.CHECK -> normalized in setOf("CHECK", "ЧЕК", "ПРОПУСТИТЬ")
-            LiveAction.CALL -> normalized in setOf("CALL", "КОЛЛ", "УРАВНЯТЬ") ||
-                VirtualChipDisplayParser.parseLabel(label)?.kind == NumericCandidateKind.CALL_AMOUNT
-            LiveAction.BET -> normalized in setOf("BET", "СТАВКА", "ПОСТАВИТЬ")
-            LiveAction.RAISE -> normalized in setOf("RAISE", "РЕЙЗ", "ПОВЫСИТЬ")
+            LiveAction.CALL -> normalized in setOf("CALL", "КОЛЛ", "УРАВНЯТЬ", "ОТВЕТИТЬ") ||
+                VirtualChipDisplayParser.parseActionAmount(label, action) != null
+            LiveAction.BET -> normalized in setOf("BET", "СТАВКА", "ПОСТАВИТЬ") ||
+                VirtualChipDisplayParser.parseActionAmount(label, action) != null
+            LiveAction.RAISE -> normalized in setOf("RAISE", "РЕЙЗ", "ПОВЫСИТЬ") ||
+                VirtualChipDisplayParser.parseActionAmount(label, action) != null
         }
     }
 }

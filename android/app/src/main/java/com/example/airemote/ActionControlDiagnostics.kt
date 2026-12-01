@@ -89,14 +89,19 @@ class ActionControlDiagnostics(
             HeroControlLane.CHECK_CALL -> when (text) {
                 "check", "чек", "пропустить" -> ExactActionCandidate.CHECK
                 "call", "колл", "уравнять", "ответить" -> ExactActionCandidate.CALL
-                else -> VirtualChipDisplayParser.parseLabel(raw)
-                    ?.takeIf { it.kind == NumericCandidateKind.CALL_AMOUNT }
+                else -> VirtualChipDisplayParser.parseActionAmount(raw, LiveAction.CALL)
                     ?.let { ExactActionCandidate.CALL }
             }
             HeroControlLane.BET_RAISE -> when (text) {
                 "bet", "ставка", "поставить" -> ExactActionCandidate.BET
                 "raise", "рейз", "повысить" -> ExactActionCandidate.RAISE
-                else -> null
+                else -> when {
+                    VirtualChipDisplayParser.parseActionAmount(raw, LiveAction.BET) != null ->
+                        ExactActionCandidate.BET
+                    VirtualChipDisplayParser.parseActionAmount(raw, LiveAction.RAISE) != null ->
+                        ExactActionCandidate.RAISE
+                    else -> null
+                }
             }
         }
     }
