@@ -6,8 +6,11 @@ SRC = P / 'android/app/src/main/java/com/example/airemote'
 class TransportSourceContracts(unittest.TestCase):
     def test_diagnostic_button_without_oauth(self):
         ui = (SRC/'MainActivity.kt').read_text()
-        self.assertIn('ПРОВЕРИТЬ СЕТЬ OPENAI (БЕЗ ВХОДА)', ui)
-        self.assertIn('ChatGptCloudBridge.diagnoseOpenAiNetwork', ui)
+        suite = (SRC/'SnowdenDiagnosticSuite.kt').read_text()
+        self.assertNotIn('ПРОВЕРИТЬ СЕТЬ OPENAI (БЕЗ ВХОДА)', ui)
+        self.assertIn('Step("network"', suite)
+        self.assertIn('ChatGptCloudBridge.diagnoseOpenAiNetwork', suite)
+        self.assertIn('postDelayed(timeout', suite)
 
     def test_no_credentials_in_probe(self):
         bridge = (SRC/'ChatGptCloudBridge.kt').read_text()

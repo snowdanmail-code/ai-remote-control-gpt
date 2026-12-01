@@ -47,7 +47,7 @@ class AndroidIncidentWiringTest(unittest.TestCase):
         code = src('MainActivity')
         self.assertIn('Intent.ACTION_CREATE_DOCUMENT', code)
         self.assertIn('OnDeviceIncidentRecorder.exportReport(this)', code)
-        self.assertIn('incidentExportRequest', code)
+        self.assertIn('diagnosticsExportRequest', code)
         self.assertNotIn('ACTION_SENDTO', code)
 
     def test_no_network_permission(self):

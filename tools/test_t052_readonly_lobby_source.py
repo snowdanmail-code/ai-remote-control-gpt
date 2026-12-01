@@ -42,7 +42,7 @@ class T052PassiveLobbySourceTests(unittest.TestCase):
         ):
             self.assertEqual(src.count('button("' + title + '")'), 1)
         self.assertIn('advanced.addView(control)', src)
-        self.assertIn('"Стол и лимиты"', src)
+        self.assertIn('"1WIN — КЭШ-ИГРЫ:" to "Система и безопасность"', src)
 
 if __name__ == "__main__":
     unittest.main()

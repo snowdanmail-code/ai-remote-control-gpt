@@ -7,6 +7,10 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.view.View
 
+internal fun snowdenRecentBalances(progress: android.content.SharedPreferences): List<Long> =
+    progress.getString("recent_balances", null).orEmpty()
+        .split(',').mapNotNull(String::toLongOrNull).takeLast(20)
+
 internal class SnowdenTrainingChart(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Path()
@@ -50,7 +54,12 @@ internal class SnowdenTrainingChart(context: Context) : View(context) {
         val current = balances.getOrNull(selected)
         canvas.drawText(current?.let { "Баланс · $it фишек" } ?: "История учебного баланса",
             margin, 25f * density, paint)
-        if (current == null) return
+        if (current == null) {
+            paint.color = 0xffa7b8cd.toInt()
+            paint.textSize = 12f * density
+            canvas.drawText("Появится после первой раздачи", margin, 51f * density, paint)
+            return
+        }
 
         val min = balances.min().toDouble()
         val max = balances.max().toDouble()

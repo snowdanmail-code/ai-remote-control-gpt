@@ -116,22 +116,23 @@ class Code104LabDeviceTest {
             captureScreen("home")
             navigate(activity, "Настройки")
             captureScreen("settings")
-            val categories = listOf("Сессия и защита", "ChatGPT", "Захват и OCR",
-                "Стол и лимиты", "Память и распознавание", "Отчёты")
+            val categories = listOf("ChatGPT", "Захват и распознавание", "Память и данные",
+                "Система и безопасность", "Внешний вид")
             val settings = buttonLabels(activity)
-            assertTrue("Settings must show exactly six collapsed categories: $settings",
+            assertTrue("Settings must show exactly five collapsed categories: $settings",
                 categories.all { name -> settings.count { it == "$name  ▾" } == 1 } &&
-                    settings.size == 10)
-            navigate(activity, "Сессия и защита  ▾")
-            assertTrue(buttonLabels(activity).contains("Сессия и защита  ▴"))
+                    settings.size == 9)
+            navigate(activity, "Система и безопасность  ▾")
+            assertTrue(buttonLabels(activity).contains("Система и безопасность  ▴"))
             navigate(activity, "ChatGPT  ▾")
             val expanded = buttonLabels(activity)
             assertTrue("Only one section may be expanded: $expanded",
                 expanded.count { it.endsWith("▴") } == 1 &&
                     expanded.contains("ChatGPT  ▴") &&
-                    expanded.contains("Сессия и защита  ▾"))
+                    expanded.contains("Система и безопасность  ▾"))
             navigate(activity, "Журнал")
             captureScreen("journal")
+            assertTrue(buttonLabels(activity).count { it == "Экспорт отчёта (JSON)" } == 1)
             val oldOverlay = OnDeviceOperatorLiveTrace.overlayEnabled(context)
             val overlayLabel = if (oldOverlay) "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
                 else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"

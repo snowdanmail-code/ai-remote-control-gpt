@@ -68,10 +68,12 @@ class ChatGptCloudIntegrationSource(unittest.TestCase):
         self.assertNotIn('api.openai.com', (S/'VerifiedLocalPokerStrategy.kt').read_text())
 
     def test_ui_has_login_test_logout(self):
-        for term in ('ВОЙТИ ЧЕРЕЗ CHATGPT', 'ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ',
-                     'ВЫЙТИ ИЗ CHATGPT', 'ChatGptCloudBridge.startSignIn',
-                     'ChatGptCloudBridge.testInference'):
+        for term in ('ВОЙТИ ЧЕРЕЗ CHATGPT', 'ВЫЙТИ ИЗ CHATGPT', 'ChatGptCloudBridge.startSignIn'):
             self.assertIn(term, self.ui)
+        suite = (S/'SnowdenDiagnosticSuite.kt').read_text()
+        self.assertIn('ChatGptCloudBridge.planUsageAuthorized', suite)
+        self.assertIn('ChatGptCloudBridge.testInference', suite)
+        self.assertNotIn('ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ', self.ui)
 
     def test_android_permissions_and_no_backup(self):
         self.assertIn('android.permission.INTERNET', self.manifest)
