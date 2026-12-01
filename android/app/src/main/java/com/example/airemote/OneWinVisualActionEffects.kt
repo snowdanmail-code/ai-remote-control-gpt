@@ -114,6 +114,36 @@ internal class OneWinVisualEffectObserver {
     } ?: "Нет подтверждённого экранного результата"
 }
 
+internal data class OneWinScreenTurn(
+    val frame: OcrFrameTicket,
+    val actions: Set<ExactActionCandidate>,
+    val potMinor: Long
+)
+
 internal object OnDeviceOneWinVisualEffects {
+    private const val MAX_SCREEN_AGE_MS = 1_500L
     val observer = OneWinVisualEffectObserver()
+    @Volatile private var visibleTurn: OneWinScreenTurn? = null
+
+    fun publishTurn(
+        ticket: OcrFrameTicket, nowMs: Long, reading: T048Reading?,
+        display: ConfirmedTurnDisplay?, actions: Set<ExactActionCandidate>
+    ) {
+        val pot = reading?.potMinor
+        visibleTurn = if (reading?.status == T048ReadingStatus.OBSERVED &&
+            reading.frameSequence == ticket.frameSequence && pot != null && pot >= 0L &&
+            nowMs - ticket.capturedAtMs in 0L..MAX_SCREEN_AGE_MS &&
+            display?.state == TurnDisplayState.READY &&
+            display.captureEpoch == ticket.captureEpoch &&
+            ticket.capturedAtMs - display.capturedAtMs in 0L..500L &&
+            actions.isNotEmpty() && ExactActionCandidate.CONFIRM !in actions
+        ) OneWinScreenTurn(ticket, actions, pot) else null
+    }
+
+    fun currentTurn(epoch: Long, window: Long?, sourcePackage: String?, nowMs: Long): OneWinScreenTurn? =
+        visibleTurn?.takeIf { turn ->
+            turn.frame.captureEpoch == epoch && turn.frame.windowGeneration == window &&
+                turn.frame.sourcePackage == sourcePackage &&
+                nowMs - turn.frame.capturedAtMs in 0L..MAX_SCREEN_AGE_MS
+        }
 }
