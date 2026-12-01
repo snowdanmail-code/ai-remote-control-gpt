@@ -831,7 +831,7 @@ class MainActivity : Activity() {
         fun card(text: String = "") = TextView(this).apply {
             this.text = text
             textSize = 14f
-            background = shape(surface, 16)
+            this.background = shape(surface, 16)
             setTextColor(muted)
             setLineSpacing(dp(4).toFloat(), 1f)
             setPadding(dp(15), dp(12), dp(15), dp(12))

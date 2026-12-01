@@ -53,7 +53,7 @@ internal class SnowdenConsoleIcon(kind: Kind, color: Int) : Drawable() {
                 line(8f, 12f, 16f, 12f)
             }
             Kind.MEMORY -> {
-                addOval(4f, 4f, 20f, 10f, Direction.CW)
+                addOval(4f, 4f, 20f, 10f, Path.Direction.CW)
                 moveTo(4f, 7f)
                 lineTo(4f, 17f)
                 arcTo(4f, 14f, 20f, 20f, 180f, -180f, false)
@@ -71,7 +71,7 @@ internal class SnowdenConsoleIcon(kind: Kind, color: Int) : Drawable() {
             Kind.STOP -> {
                 line(8f, 3f, 16f, 3f, 21f, 8f, 21f, 16f, 16f, 21f, 8f, 21f, 3f, 16f,
                     3f, 8f, 8f, 3f)
-                addRect(9f, 9f, 15f, 15f, Direction.CW)
+                addRect(9f, 9f, 15f, 15f, Path.Direction.CW)
             }
             Kind.PLAY -> line(7f, 4f, 20f, 12f, 7f, 20f, 7f, 4f)
             Kind.EXPORT -> {
