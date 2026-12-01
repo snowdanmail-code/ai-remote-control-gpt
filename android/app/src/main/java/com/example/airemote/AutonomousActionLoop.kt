@@ -267,7 +267,8 @@ class AutonomousActionLoop(
         // Remember before submission: a timeout or failed callback must never cause an automatic retry.
         usedTurns.add(turnUnique)
         val submitted = transport.submitWithVerifiedAmount(
-            commandId, decision.action, view, tap, updatedNow, decision.amountChips,
+            commandId, decision.action, view, tap, updatedNow,
+            if (decision.action == LiveAction.CALL) obs.callChips else decision.amountChips,
             view.capturedAtMs + requireNotNull(obs.timerRemainingMs))
         if (submitted != LiveCommandStatus.READY_TO_DISPATCH &&
             submitted != LiveCommandStatus.AWAITING_CONFIRMATION) {

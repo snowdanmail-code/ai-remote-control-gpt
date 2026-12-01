@@ -16,6 +16,9 @@ private class VerifiedAndroidTransport(private val context: Context) : Autonomou
     override fun submitWithVerifiedAmount(id: String, action: LiveAction, view: VerifiedLiveView,
                                          tap: VerifiedTapArea, nowMs: Long,
                                          amountChips: Long?, turnDeadlineMs: Long): LiveCommandStatus {
+        val seat = OneWinPortraitHeroSeat.inferBottomSeat(OnDeviceRealFrameRegions.activeProfile())
+        OnDeviceOneWinVisualEffects.observer.submit(id, action, view, tap, nowMs,
+            seat, FrameStore.lastSeatRound, amountChips)
         val result = LiveInputCoordinator.requestVerifiedAction(context, id, action, view, tap, nowMs,
             amountChips, turnDeadlineMs) { accepted ->
             // Android accepting a gesture is separate from the game's result.
@@ -281,6 +284,7 @@ object OnDeviceAutonomousRuntime {
     /** Nonblocking emergency cancellation: do not wait for a slow strategy. */
     fun stop(reason: String = "STOP"): AutonomousLoopResult {
         LocalPlayerCheckPilot.stop(reason)
+        OnDeviceOneWinVisualEffects.observer.clear()
         modelProposals.clear()
         OnDeviceVerifiedGptTurnRequests.reset()
         OnDeviceOpponentPopupOcr.reset()

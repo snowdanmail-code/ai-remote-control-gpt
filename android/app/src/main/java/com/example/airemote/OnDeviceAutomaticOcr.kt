@@ -112,7 +112,7 @@ object OnDeviceAutomaticOcr {
                             frame, ticket, finishedAt, regions, badges,
                             OperatorStopStore.isStopped(app))
                         val fusedAt = SystemClock.elapsedRealtime()
-                        FrameStore.commitOcrIfCurrent(ticket, fusedAt, {
+                        val fusedPublished = FrameStore.commitOcrIfCurrent(ticket, fusedAt, {
                             !OperatorStopStore.isStopped(app) && rootStillMatches() &&
                                 OcrFrameProvenance.check(ticket, FrameStore.latest,
                                     FrameStore.windowOrigin, FrameStore.captureEpoch,
@@ -120,6 +120,11 @@ object OnDeviceAutomaticOcr {
                                 fusedAt - ticket.capturedAtMs in 0L..1_500L
                         }) {
                             FrameStore.lastSeatRound = fused
+                        }
+                        if (fusedPublished && fused != null && !OperatorStopStore.isStopped(app)) {
+                            OnDeviceOneWinVisualEffects.observer.observe(
+                                OnDeviceLiveActionControl.guard.pendingCommandForEffect()?.id,
+                                ticket, fusedAt, fused, FrameStore.confirmedTurnVisual)
                         }
                     }
                     if (!published) {

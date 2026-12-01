@@ -117,6 +117,7 @@ object OnDeviceOperatorLiveTrace {
         changed("AUTO", autoLine, now)
         changed("GPT", gpt, now)
         changed("Проверка хода", "${cycle.stage}: ${cycle.description}", now)
+        changed("Экранный результат", OnDeviceOneWinVisualEffects.observer.status(), now)
         changed("Поиск стола", lobbyPhase, now)
         changed("Посадка", seatingPhase, now)
         changed("Профили соперников", profilePhase, now)

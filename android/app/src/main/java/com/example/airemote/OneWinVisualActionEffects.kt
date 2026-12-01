@@ -1,0 +1,107 @@
+package com.example.airemote
+
+/** Locally observed evidence. This record cannot create a game command or authorize another tap. */
+internal data class OneWinVisualEffect(
+    val commandId: String,
+    val action: LiveAction,
+    val frameSequence: Long,
+    val contributionChange: Long,
+    val potChange: Long
+)
+
+internal class OneWinVisualEffectObserver {
+    private data class Before(
+        val commandId: String,
+        val action: LiveAction,
+        val captureEpoch: Long,
+        val window: Long,
+        val packageName: String,
+        val sentAtMs: Long,
+        val frameSequence: Long,
+        val seat: Int,
+        val contribution: Long,
+        val pot: Long,
+        val expectedIncrease: Long?
+    )
+
+    private var before: Before? = null
+    private var previous: Pair<OcrFrameTicket, OneWinVisualEffect>? = null
+    private var latest: OneWinVisualEffect? = null
+
+    @Synchronized fun clear() {
+        before = null
+        previous = null
+        latest = null
+    }
+
+    @Synchronized fun submit(
+        id: String, action: LiveAction, view: VerifiedLiveView, tap: VerifiedTapArea,
+        sentAtMs: Long, heroSeat: Int?, reading: T048Reading?, amount: Long?
+    ) {
+        clear()
+        if (heroSeat == null || reading == null || view.frameSequence != reading.frameSequence ||
+            reading.status != T048ReadingStatus.OBSERVED) return
+        val pot = reading.potMinor ?: return
+        val contribution = reading.seatContributionsMinor[heroSeat] ?: return
+        if (pot < 0 || contribution < 0 || sentAtMs < view.capturedAtMs) return
+        if (action in setOf(LiveAction.CALL, LiveAction.BET, LiveAction.RAISE) &&
+            (amount == null || amount <= 0)) return
+        before = Before(id, action, view.captureEpoch, tap.windowGeneration, tap.foregroundPackage,
+            sentAtMs, view.frameSequence, heroSeat, contribution, pot, amount)
+    }
+
+    @Synchronized fun observe(
+        pendingId: String?, ticket: OcrFrameTicket, nowMs: Long,
+        reading: T048Reading, turn: ConfirmedTurnDisplay?
+    ): OneWinVisualEffect? {
+        val seed = before ?: return null
+        if (pendingId != seed.commandId || ticket.captureEpoch != seed.captureEpoch ||
+            ticket.windowGeneration != seed.window || ticket.sourcePackage != seed.packageName) {
+            before = null
+            previous = null
+            return null
+        }
+        if (ticket.frameSequence <= seed.frameSequence || ticket.frameSequence != reading.frameSequence ||
+            ticket.capturedAtMs <= seed.sentAtMs || nowMs - ticket.capturedAtMs !in 0L..1_500L ||
+            turn == null || turn.state !in setOf(TurnDisplayState.WAITING, TurnDisplayState.PREACTION) ||
+            turn.captureEpoch != seed.captureEpoch || turn.capturedAtMs <= seed.sentAtMs ||
+            ticket.capturedAtMs - turn.capturedAtMs !in 0L..500L ||
+            reading.status != T048ReadingStatus.OBSERVED) return null
+
+        val pot = reading.potMinor ?: return null
+        val contribution = reading.seatContributionsMinor[seed.seat] ?: return null
+        val delta = contribution - seed.contribution
+        val potDelta = pot - seed.pot
+        val badge = reading.actionBadges[seed.seat]
+        val matches = when (seed.action) {
+            LiveAction.FOLD -> delta == 0L && badge == SeatCueAction.FOLD &&
+                reading.seatCardBacks[seed.seat] == false
+            LiveAction.CHECK -> delta == 0L && badge == SeatCueAction.CHECK
+            LiveAction.CALL, LiveAction.BET, LiveAction.RAISE ->
+                delta > 0L && delta == seed.expectedIncrease && potDelta >= delta
+        }
+        if (!matches || potDelta < 0L) {
+            previous = null
+            return null
+        }
+        val result = OneWinVisualEffect(seed.commandId, seed.action, ticket.frameSequence, delta, potDelta)
+        val earlier = previous
+        if (earlier != null && (earlier.first.frameSequence >= ticket.frameSequence ||
+                earlier.first.capturedAtMs >= ticket.capturedAtMs)) return null
+        previous = ticket to result
+        if (earlier == null || ticket.capturedAtMs - earlier.first.capturedAtMs > 2_200L ||
+            earlier.second.contributionChange != delta || earlier.second.potChange != potDelta) return null
+        latest = result
+        before = null
+        previous = null
+        return result
+    }
+
+    @Synchronized fun status(): String = latest?.let {
+        "На экране обнаружен результат ${it.action.name}"
+    } ?: "Нет подтверждённого экранного результата"
+}
+
+internal object OnDeviceOneWinVisualEffects {
+    val observer = OneWinVisualEffectObserver()
+}
