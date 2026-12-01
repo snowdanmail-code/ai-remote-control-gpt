@@ -20,6 +20,12 @@ import android.widget.*
 /** Phone-only operator console: read-only screen signal, local OCR and persistent STOP. */
 class MainActivity : Activity() {
     private val projectionRequest = 501
+    private val guidedProjectionRequest = 509
+    private val guidedAccessibilityRequest = 510
+    private data class LaunchTarget(val label: String, val pkg: String, val intent: Intent)
+    private enum class LaunchStep { ACCESSIBILITY, STOPPING_CAPTURE, CONSENT, STARTING_CAPTURE }
+    private data class GuidedLaunch(val target: LaunchTarget, val step: LaunchStep, val deadline: Long = 0)
+    private var guidedLaunch: GuidedLaunch? = null
     private val ocrConsensus = OcrDiagnosticConsensus()
     private val identityGuard = TableHandIdentityGuard()
     private val notificationRequest = 502
@@ -35,6 +41,7 @@ class MainActivity : Activity() {
     private var wasAuthorizing = false
     private val cloudUiTick = object : Runnable {
         override fun run() {
+            advanceGuidedLaunch()
             val authorizing = ChatGptCloudBridge.isAuthorizing()
             cloudControls.forEach { it.isEnabled = !ChatGptCloudBridge.isBusy() }
             if (::cloudStatus.isInitialized && (authorizing || wasAuthorizing))
@@ -999,6 +1006,14 @@ class MainActivity : Activity() {
         cloudStatus.textSize = 13f
         readiness = card("Проверка готовности…")
         dashboard.addView(readiness, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        val launch = Button(this).apply {
+            text = "Выбрать приложение и запустить"
+            setOnClickListener { chooseLaunchTarget() }
+        }
+        dashboard.addView(launch, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        styleButton(launch, accent)
+        launch.setBackgroundResource(R.drawable.snowden_training_button)
+        icon(launch, SnowdenConsoleIcon.Kind.PLAY, background)
         val training = Button(this).apply {
             text = "Начать учебную сессию"
             setOnClickListener {
@@ -1371,7 +1386,126 @@ class MainActivity : Activity() {
         } else "Не удалось сменить режим: STOP или захват активен."
     }
 
+    private fun chooseLaunchTarget() {
+        if (guidedLaunch != null) return
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        val targets = packageManager.queryIntentActivities(launcher, 0).mapNotNull { resolved ->
+            val activity = resolved.activityInfo ?: return@mapNotNull null
+            val pkg = activity.packageName
+            val label = resolved.loadLabel(packageManager).toString()
+            // The automatic table driver is built for the 1win UI.
+            if (pkg == packageName ||
+                !label.contains("1win", ignoreCase = true) && !pkg.contains("1win", ignoreCase = true))
+                return@mapNotNull null
+            LaunchTarget(label, pkg, Intent(launcher).setClassName(pkg, activity.name)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.distinctBy { it.pkg }.sortedBy { it.label.lowercase() }
+        if (targets.isEmpty()) {
+            status.text = "Не найдено установленное приложение 1win."
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Выбери приложение для игры")
+            .setItems(targets.map { "${it.label} · ${it.pkg}" }.toTypedArray()) { _, index ->
+                confirmGuidedLaunch(targets[index])
+            }.setNegativeButton("Отмена", null).show()
+    }
+
+    private fun confirmGuidedLaunch(target: LaunchTarget) {
+        val limits = OneWinCashLobbyLimitsStore.read(this)
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 0, 24, 0)
+        }
+        fun limitInput(hintText: String, cents: Long): EditText = EditText(this).apply {
+            hint = hintText
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText("${cents / 100}.${(cents % 100).toString().padStart(2, '0')}")
+            form.addView(this)
+        }
+        val blind = limitInput("Большой блайнд, максимум", limits?.maxBigBlindCents ?: 2L)
+        val buyIn = limitInput("Бай-ин, максимум", limits?.maxBuyInCents ?: 80L)
+        val dialog = AlertDialog.Builder(this).setTitle("Запуск · ${target.label}")
+            .setMessage("Подтверди, что выбранное приложение открыто для разрешённой автоматизации " +
+                "с условными фишками. Поиск стола начнётся в разделе «Кэш-Игры».")
+            .setView(form)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Запустить", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val maximumBlind = OneWinCashLobbyLimitsStore.parseChipLimit(blind.text.toString())
+                val maximumBuyIn = OneWinCashLobbyLimitsStore.parseChipLimit(buyIn.text.toString())
+                if (maximumBlind == null || maximumBuyIn == null ||
+                    !OneWinCashLobbyLimitsStore.save(this, maximumBlind, maximumBuyIn)) {
+                    buyIn.error = "Проверь оба лимита. Формат: 0.80"
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                if (!LiveForegroundProbe.connected()) {
+                    guidedLaunch = GuidedLaunch(target, LaunchStep.ACCESSIBILITY)
+                    status.text = "Включи службу AI Remote Control в специальных возможностях и вернись назад."
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                        guidedAccessibilityRequest)
+                } else prepareGuidedCapture(target)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun prepareGuidedCapture(target: LaunchTarget) {
+        // Replace the previous capture and revoke its target before arming a new session.
+        val stopped = OperatorStopStore.stop(this)
+        stopCapture()
+        if (!stopped || !CaptureObservationMode.select(CaptureRole.PLAYER,
+                FrameStore.isCapturing, OperatorStopStore.isStopped(this)) ||
+            !OperatorStopStore.armFromOperator(this)) {
+            guidedLaunch = null
+            status.text = "Не удалось разрешить новую сессию."
+            return
+        }
+        updateArmStatus()
+        guidedLaunch = GuidedLaunch(target, LaunchStep.STOPPING_CAPTURE,
+            SystemClock.elapsedRealtime() + 8_000L)
+        status.text = "Подготовка новой сессии для ${target.label}"
+        advanceGuidedLaunch()
+    }
+
+    private fun advanceGuidedLaunch() {
+        val launch = guidedLaunch ?: return
+        if (launch.step != LaunchStep.STOPPING_CAPTURE && launch.step != LaunchStep.STARTING_CAPTURE) return
+        if (OperatorStopStore.isStopped(this) || !LiveForegroundProbe.connected() ||
+            SystemClock.elapsedRealtime() >= launch.deadline) {
+            guidedLaunch = null
+            stopCapture()
+            status.text = "Запуск прерван. Проверь службу управления и запусти сессию снова."
+            return
+        }
+        if (launch.step == LaunchStep.STOPPING_CAPTURE) {
+            if (!OnDeviceCaptureLifecycle.gate.mayRequestNewCapture()) return
+            guidedLaunch = launch.copy(step = LaunchStep.CONSENT)
+            showCaptureDialog(guided = true)
+            return
+        }
+        if (!FrameStore.isCapturing) return
+        guidedLaunch = null
+        if (LiveGamePermissionGate.packageName() != launch.target.pkg) {
+            stopCapture()
+            status.text = "Разрешение для выбранного приложения истекло."
+            return
+        }
+        try {
+            startActivity(launch.target.intent)
+            status.text = "Открыто ${launch.target.label}. Для поиска стола нужен экран «Кэш-Игры»."
+        } catch (_: android.content.ActivityNotFoundException) {
+            stopCapture()
+            status.text = "Выбранное приложение больше недоступно."
+        }
+    }
+
     private fun requestCapture() {
+        if (guidedLaunch != null) return
         if (!OnDeviceCaptureLifecycle.gate.mayRequestNewCapture()) {
             status.text = "Новый захват недоступен: завершите предыдущую сессию"
             return
@@ -1383,10 +1517,13 @@ class MainActivity : Activity() {
         } else showCaptureDialog()
     }
 
-    private fun showCaptureDialog() {
+    private fun showCaptureDialog(guided: Boolean = false) {
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val intent = if (guided && Build.VERSION.SDK_INT >= 34)
+            manager.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+        else manager.createScreenCaptureIntent()
         @Suppress("DEPRECATION")
-        startActivityForResult(manager.createScreenCaptureIntent(), projectionRequest)
+        startActivityForResult(intent, if (guided) guidedProjectionRequest else projectionRequest)
     }
 
     @Deprecated("Android Activity result used to keep minimum dependencies")
@@ -1486,12 +1623,33 @@ class MainActivity : Activity() {
             }
             return
         }
-        if (requestCode != projectionRequest) return
-        if (resultCode != RESULT_OK || data == null) { status.text = "Разрешение захвата отменено"; return }
-        if (OperatorStopStore.isStopped(this)) { status.text = "Сессия остановлена"; return }
+        if (requestCode == guidedAccessibilityRequest) {
+            val launch = guidedLaunch?.takeIf { it.step == LaunchStep.ACCESSIBILITY } ?: return
+            if (LiveForegroundProbe.connected()) prepareGuidedCapture(launch.target)
+            else {
+                guidedLaunch = null
+                status.text = "Служба управления не подключена. Запусти выбор приложения снова."
+            }
+            return
+        }
+        val guided = requestCode == guidedProjectionRequest
+        if (!guided && requestCode != projectionRequest) return
+        val launch = if (guided) guidedLaunch?.takeIf { it.step == LaunchStep.CONSENT } ?: return else null
+        if (resultCode != RESULT_OK || data == null ||
+            (guided && !LiveForegroundProbe.connected())) {
+            guidedLaunch = null
+            status.text = "Захват не разрешён или служба управления отключена"
+            return
+        }
+        if (OperatorStopStore.isStopped(this)) {
+            guidedLaunch = null
+            status.text = "Сессия остановлена"
+            return
+        }
         // Do NOT stopService() and immediately startForegroundService(): Android can
         // deliver both commands to the SAME service before its old onDestroy().
         if (!OnDeviceCaptureLifecycle.gate.mayRequestNewCapture()) {
+            guidedLaunch = null
             status.text = "Предыдущий захват ещё не завершён. Новый не запускается"
             return
         }
@@ -1509,8 +1667,26 @@ class MainActivity : Activity() {
                 putExtra(CaptureService.EXTRA_APPROVED_LOBBY_PACKAGE, LiveGamePermissionGate.packageName())
             }
         }
-        startForegroundService(request)
-        status.text = "Захват запускается. Перейдите в разрешённую тестовую среду; вернитесь для просмотра кадра."
+        if (launch != null) {
+            LiveGamePermissionGate.grantForVerifiedEnvironment(launch.target.pkg, platformExplicitlyPermits = true)
+            if (!LiveGamePermissionGate.permitted()) {
+                guidedLaunch = null
+                status.text = "Не удалось разрешить управление выбранным приложением."
+                return
+            }
+            request.putExtra(CaptureService.EXTRA_APPROVED_LOBBY_PACKAGE, launch.target.pkg)
+            guidedLaunch = launch.copy(step = LaunchStep.STARTING_CAPTURE,
+                deadline = SystemClock.elapsedRealtime() + 8_000L)
+        }
+        try {
+            startForegroundService(request)
+            status.text = if (launch != null) "Захват запускается. ${launch.target.label} откроется автоматически."
+                else "Захват запускается. Перейдите в разрешённую тестовую среду; вернитесь для просмотра кадра."
+        } catch (_: IllegalStateException) {
+            guidedLaunch = null
+            stopCapture()
+            status.text = "Android отклонил запуск захвата. Открой приложение и повтори."
+        }
     }
 
     override fun onRequestPermissionsResult(req: Int, permissions: Array<out String>, results: IntArray) {
@@ -1535,6 +1711,7 @@ class MainActivity : Activity() {
     }
 
     private fun emergencyStop() {
+        guidedLaunch = null
         OperatorStopStore.stop(this)
         OnDeviceRealFrameRegions.clear()
         OnDeviceCaptureLifecycle.gate.requestStop()

@@ -111,6 +111,8 @@ class Code104LabDeviceTest {
             val home = buttonLabels(activity)
             assertTrue("Home must have one diagnostic control: $home",
                 home.count { it == "Запустить диагностику" } == 1)
+            assertTrue("One-step launch entry is visible",
+                home.count { it == "Выбрать приложение и запустить" } == 1)
             assertTrue("Home must not expose specialist controls: $home",
                 home.none { it.startsWith("1WIN") || it.startsWith("АНАЛИЗ ИГРЫ") })
             captureScreen("home")
