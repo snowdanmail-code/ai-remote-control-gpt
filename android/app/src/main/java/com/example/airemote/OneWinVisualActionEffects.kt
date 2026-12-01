@@ -44,7 +44,7 @@ internal class OneWinVisualEffectObserver {
     ) {
         clear()
         if (heroSeat == null || reading == null || view.frameSequence != reading.frameSequence ||
-            reading.status != T048ReadingStatus.OBSERVED) return
+            !reading.hasCurrentMeasurements) return
         val pot = reading.potMinor ?: return
         val contribution = reading.seatContributionsMinor[heroSeat]?.takeIf { it >= 0 }
         val stack = reading.seatStacksMinor[heroSeat]?.takeIf { it >= 0 }
@@ -72,7 +72,7 @@ internal class OneWinVisualEffectObserver {
             turn == null || turn.state !in setOf(TurnDisplayState.WAITING, TurnDisplayState.PREACTION) ||
             turn.captureEpoch != seed.captureEpoch || turn.capturedAtMs <= seed.sentAtMs ||
             ticket.capturedAtMs - turn.capturedAtMs !in 0L..500L ||
-            reading.status != T048ReadingStatus.OBSERVED) return null
+            !reading.hasCurrentMeasurements) return null
 
         val pot = reading.potMinor ?: return null
         val contribution = reading.seatContributionsMinor[seed.seat]?.takeIf { it >= 0 }
@@ -149,7 +149,7 @@ internal object OnDeviceOneWinVisualEffects {
         display: ConfirmedTurnDisplay?, actions: Set<ExactActionCandidate>
     ) {
         val pot = reading?.potMinor
-        visibleTurn = if (reading?.status == T048ReadingStatus.OBSERVED &&
+        visibleTurn = if (reading != null && reading.hasCurrentMeasurements &&
             reading.frameSequence == ticket.frameSequence && pot != null && pot >= 0L &&
             nowMs - ticket.capturedAtMs in 0L..MAX_SCREEN_AGE_MS &&
             display?.state == TurnDisplayState.READY &&

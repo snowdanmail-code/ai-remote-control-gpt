@@ -148,18 +148,21 @@ object OnDeviceAutomaticOcr {
                                         ticket.capturedAtMs - it.capturedAtMs in 0L..1_400L &&
                                         it.minimumSimilarity >= .78 && it.hole.size == 2
                                 }?.community?.size
-                                val visible = fused?.takeIf { it.status == T048ReadingStatus.OBSERVED }
+                                val visible = fused?.takeIf { it.hasCurrentMeasurements }
                                 val contributions = visible?.seatContributionsMinor.orEmpty()
                                 val highest = contributions.values.maxOrNull()
                                 val actingSeat = regions?.fields.orEmpty().filter {
                                     it.role == RealFieldRole.SEAT_TURN &&
                                         it.text.trim().lowercase() in setOf("ход", "turn", "acting")
                                 }.singleOrNull()?.seatIndex
-                                val added = actingSeat?.let { seat ->
-                                    val committed = contributions[seat]
-                                    if (highest != null && committed != null && highest > committed)
-                                        mapOf(seat to highest - committed) else emptyMap()
-                                }.orEmpty()
+                                val facingSeats = if (actingSeat != null) listOf(actingSeat)
+                                    else if (board in listOf(3, 4, 5))
+                                        visible?.seatCardBacks.orEmpty().filterValues { it }.keys
+                                    else emptyList()
+                                val added = if (highest == null) emptyMap() else
+                                    facingSeats.mapNotNull { seat ->
+                                        contributions[seat]?.takeIf { it < highest }?.let { seat to highest - it }
+                                    }.toMap()
                                 if (FrameStore.latest === frame)
                                     OnDeviceScreenOpponentHistory.ledger.observe(ticket, handNumber, board, hero, names,
                                         visible?.actionBadges.orEmpty(), added)

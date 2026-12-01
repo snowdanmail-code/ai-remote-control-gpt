@@ -82,7 +82,7 @@ internal class ScreenPokerTurnSource {
             controls.frameSequence != ticket.frameSequence ||
             regions?.status != RegionObservationStatus.OBSERVED ||
             regions.frameSequence != ticket.frameSequence ||
-            reading?.status != T048ReadingStatus.OBSERVED || reading.frameSequence != ticket.frameSequence) {
+            reading == null || !reading.hasCurrentMeasurements || reading.frameSequence != ticket.frameSequence) {
             prior = null
             return null
         }

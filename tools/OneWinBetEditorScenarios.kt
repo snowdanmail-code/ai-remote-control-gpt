@@ -47,6 +47,14 @@ object OneWinBetEditorScenarios {
         check(ScreenTablePause.detect(listOf(PositionedOcrLine("Переподключение", box))) == ScreenTablePause.RECONNECTING)
         check(LiveDispatchFreshness.verify(screenCommand.copy(verifiedWagerDeadlineMs = 2_220), 2_100,
             7, true, "game.example", "game.example", 9) == LiveDispatchCheck.TURN_EXPIRED)
+        val fusion = T048SeatSignalFusion()
+        fun stableFrame(seq: Long, time: Long) = T048SeatFrame(
+            OcrFrameTicket(7, seq, time, "game.example", 9), 1080, 2340,
+            emptyMap(), mapOf(4 to 100L), emptyMap(), emptyMap(), 12L, 0)
+        check(!fusion.observe(stableFrame(45, 4_200), 4_210).hasCurrentMeasurements)
+        val stable = fusion.observe(stableFrame(46, 4_700), 4_710)
+        check(stable.hasCurrentMeasurements && stable.potMinor == 12L && stable.combined.isEmpty())
+        check(!fusion.observe(stableFrame(46, 4_700), 4_720).hasCurrentMeasurements)
         println("OneWinBetEditorScenarios passed")
     }
 }

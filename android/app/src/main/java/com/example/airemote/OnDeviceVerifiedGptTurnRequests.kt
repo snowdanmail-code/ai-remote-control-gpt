@@ -56,7 +56,7 @@ object OnDeviceVerifiedGptTurnRequests {
             OnDeviceOneWinPostSeatStudy.verifiedOpponentSeatBindings(observation)
         val observedSeatActions = FrameStore.lastSeatRound?.takeIf {
             it.frameSequence == observation.view.frameSequence &&
-                it.status == T048ReadingStatus.OBSERVED &&
+                it.hasCurrentMeasurements &&
                 FrameStore.captureEpoch == observation.view.captureEpoch &&
                 FrameStore.latest?.windowGeneration == observation.windowGeneration
         }?.actionBadges.orEmpty()
