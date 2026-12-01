@@ -57,6 +57,25 @@ class OneWinCashLobbyTablesTest {
         assertTrue(OneWinCashLobbySelector.stableRows(first, listOf(target.copy(buyInOcrBox = moved))).isEmpty())
     }
 
+    @Test fun recoveredPortraitRowFromGalaxyLobbyMatchesTheSavedLimits() {
+        val lines = listOf(
+            line("Кэш-Игры", 409, 62, 175, 19),
+            line("64 Столы", 429, 118, 143, 15),
+            line("ХОЛДЕМ NL", 56, 522, 151, 13),
+            line("Бай-ин:", 800, 525, 86, 11),
+            line("0.80 $/2 $", 777, 542, 127, 13),
+            line("Lubbock MJP #10", 53, 551, 269, 15),
+            line("Средний банк: 0.39 $", 50, 585, 283, 12),
+            line("5/6", 544, 585, 47, 13),
+            line("0.01 $/0.02 $", 783, 585, 156, 13)
+        )
+        val result = OneWinCashLobbyParser.read(lines)
+        assertTrue(result.headerVerified)
+        val row = requireNotNull(OneWinCashLobbySelector.choose(result.tables, OneWinCashTableLimits(2, 80)))
+        assertEquals("Lubbock MJP #10", row.table.label)
+        assertEquals(80L, row.permittedBuyInCapCents)
+    }
+
     @Test fun decorativeSymbolsDoNotChangeLobbyAmounts() {
         val original = OneWinCashLobbyParser.read(screenshotOcr())
         for (glyph in listOf("", "€", "₽", "₴")) {

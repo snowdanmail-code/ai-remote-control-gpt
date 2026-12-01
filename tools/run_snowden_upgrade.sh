@@ -79,4 +79,4 @@ with sqlite3.connect(sys.argv[1]) as db:
     print("Retained SQLite rows; schema version", db.execute("PRAGMA user_version").fetchone()[0])
 PYCODE
 sha256sum "$new_apk"
-echo 'Verified in-place upgrade 104 -> 108, STOP, overlay position, training preferences and SQLite rows intact'
+echo 'Verified in-place upgrade 104 -> 109, STOP, overlay position, training preferences and SQLite rows intact'

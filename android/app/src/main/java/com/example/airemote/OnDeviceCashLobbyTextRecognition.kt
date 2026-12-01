@@ -134,6 +134,114 @@ object OnDeviceCashLobbyTextRecognition {
         }
     }
 
+    /**
+     * Sparse OCR can skip white text on blue lobby controls. Only run the
+     * measured portrait fallback after positively reading the lobby heading.
+     * The normal parser and two-frame verifier still decide whether a row is usable.
+     */
+    private fun recoverPortraitLobby(tess: TessBaseAPI, bitmap: Bitmap,
+                                      primary: List<PositionedOcrLine>): List<PositionedOcrLine> {
+        if (bitmap.width < 320 || bitmap.height < bitmap.width * 1.75 ||
+            bitmap.height > bitmap.width * 2.55) return primary
+        val width = bitmap.width
+        val height = bitmap.height
+        fun x(perMille: Int) = width * perMille / 1000
+        fun y(perMille: Int) = height * perMille / 1000
+        fun crop(left: Int, top: Int, right: Int, bottom: Int): List<PositionedOcrLine> {
+            if (left < 0 || top < 0 || right > width || bottom > height ||
+                left >= right || top >= bottom) return emptyList()
+            val w = right - left
+            val h = bottom - top
+            val pixels = IntArray(w * h)
+            bitmap.getPixels(pixels, 0, w, left, top, w, h)
+            val light = IntArray(pixels.size) { i ->
+                val p = pixels[i]
+                (android.graphics.Color.red(p) * 30 + android.graphics.Color.green(p) * 59 +
+                    android.graphics.Color.blue(p) * 11) / 100
+            }
+            val low = light.minOrNull() ?: return emptyList()
+            val high = light.maxOrNull() ?: return emptyList()
+            if (high - low < 45) return emptyList()
+            val threshold = low + (high - low) * 62 / 100
+            // Black letter shapes on white, with a margin for Tesseract line mode.
+            val pad = 6
+            val paddedWidth = w + 2 * pad
+            val paddedHeight = h + 2 * pad
+            val ink = IntArray(paddedWidth * paddedHeight) { android.graphics.Color.WHITE }
+            for (row in 0 until h) for (col in 0 until w)
+                if (light[row * w + col] >= threshold)
+                    ink[(row + pad) * paddedWidth + col + pad] = android.graphics.Color.BLACK
+            val prepared = Bitmap.createBitmap(ink, paddedWidth, paddedHeight, Bitmap.Config.ARGB_8888)
+            val scale = if (width <= 800) 3 else 2
+            try {
+                val scaled = Bitmap.createScaledBitmap(prepared, paddedWidth * scale, paddedHeight * scale, false)
+                try {
+                    return readLines(tess, scaled, width * scale, height * scale,
+                        (left - pad) * scale, (top - pad) * scale)
+                } finally { scaled.recycle() }
+            } finally { prepared.recycle() }
+        }
+
+        tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_LINE)
+        try {
+            val header = crop(x(320), y(53), x(680), y(91)).filter {
+                val label = it.text.lowercase()
+                (label.contains("кэш") && label.contains("игр")) || label.contains("cash games")
+            }
+            if (header.isEmpty() && !OneWinCashLobbyParser.read(primary).headerVerified) return primary
+            var combined = primary + header
+            if (!OneWinCashLobbyParser.read(combined).headerVerified) return primary
+
+            fun blue(pixel: Int): Boolean {
+                val red = android.graphics.Color.red(pixel)
+                val green = android.graphics.Color.green(pixel)
+                val blue = android.graphics.Color.blue(pixel)
+                return blue >= 125 && green >= 72 && blue - green >= 31 && green - red >= 27
+            }
+            val runs = mutableListOf<IntRange>()
+            var top = -1
+            for (scanY in y(185)..y(938)) {
+                val button = blue(bitmap.getPixel(x(753), scanY)) && blue(bitmap.getPixel(x(926), scanY))
+                if (button && top < 0) top = scanY
+                if (!button && top >= 0) {
+                    if (scanY - top in y(26)..y(55)) runs.add(top until scanY)
+                    top = -1
+                }
+            }
+            val complete = OneWinCashLobbyParser.read(combined).tables
+            for (button in runs.take(8)) {
+                if (complete.any { it.buyInOcrBox.centerY() * height / 1000 in button }) continue
+                val start = button.first
+                val end = button.last + 1
+                val tag = crop(x(49), start - y(2), x(213), start + y(23))
+                    .singleOrNull { Regex("""(?iu)(?:холдем|hold.?em)\s+NL""").matches(it.text.trim()) }
+                    ?: continue
+                val buyInLabel = crop(x(776), start, x(911), start + y(19)).singleOrNull()
+                    ?: continue
+                val buyIn = crop(x(753), start + y(19), x(942), end).singleOrNull()
+                    ?: continue
+                val blinds = crop(x(774), end + y(19), x(970), end + y(44)).singleOrNull()
+                    ?: continue
+                val seats = crop(x(540), end + y(19), x(605), end + y(44)).singleOrNull()
+                    ?: continue
+                val restored = listOf(tag, buyInLabel, buyIn, blinds, seats)
+                val candidate = combined.filterNot { line ->
+                    val row = line.box.centerY() * height / 1000
+                    val col = line.box.centerX()
+                    (row in (start - y(2))..(start + y(23)) && col in 45..215) ||
+                        (row in start..end && col in 735..960) ||
+                        (row in (end + y(19))..(end + y(44)) && (col in 510..620 || col in 730..970))
+                } + restored
+                if (OneWinCashLobbyParser.read(candidate).tables.any {
+                        it.buyInOcrBox.centerY() * height / 1000 in button
+                    }) combined = candidate
+            }
+            return combined
+        } finally {
+            tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
+        }
+    }
+
     fun inspectStructured(context: Context, jpeg: ByteArray,
                           recoverLobbyButtons: Boolean = false,
                           callback: (Result<LocalOcrSnapshot>) -> Unit) {
@@ -146,8 +254,10 @@ object OnDeviceCashLobbyTextRecognition {
                 try {
                     val tess = engineFor(app)
                     val primary = readLines(tess, bitmap)
-                    val lines = if (recoverLobbyButtons) recoverBuyInButtons(tess, bitmap, primary)
-                        else primary
+                    val lines = if (recoverLobbyButtons) {
+                        val recovered = recoverBuyInButtons(tess, bitmap, primary)
+                        recoverPortraitLobby(tess, bitmap, recovered)
+                    } else primary
                     LocalOcrSnapshot(lines, SystemClock.elapsedRealtime() - started)
                 } finally { bitmap.recycle() }
             }
