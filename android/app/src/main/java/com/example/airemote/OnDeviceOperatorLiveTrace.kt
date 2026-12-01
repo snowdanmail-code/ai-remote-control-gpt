@@ -117,6 +117,11 @@ object OnDeviceOperatorLiveTrace {
         changed("AUTO", autoLine, now)
         changed("GPT", gpt, now)
         changed("Проверка хода", "${cycle.stage}: ${cycle.description}", now)
+        val origin = FrameStore.windowOrigin
+        val screenTurn = if (stop || !capture) null else OnDeviceOneWinVisualEffects.currentTurn(
+            FrameStore.captureEpoch, origin?.windowGeneration, origin?.observedPackage, now)
+        changed("Экранный ход", screenTurn?.actions?.joinToString { it.name }
+            ?: "Нет свежего активного хода", now)
         changed("Экранный результат", OnDeviceOneWinVisualEffects.observer.status(), now)
         changed("Поиск стола", lobbyPhase, now)
         changed("Посадка", seatingPhase, now)
