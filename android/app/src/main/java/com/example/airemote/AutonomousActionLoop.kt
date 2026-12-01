@@ -36,7 +36,9 @@ data class AutonomousObservation(
     val minVerifiedBetChips: Long? = null,
     val maxVerifiedBetChips: Long? = null,
     val independentlyMatchedCards: VerifiedDecisionCards? = null,
-    val screenDerived: Boolean = false
+    val screenDerived: Boolean = false,
+    val screenHeroSeat: Int? = null,
+    val screenDealerSeat: Int? = null
 )
 
 data class AutonomousDecision(

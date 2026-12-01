@@ -16,7 +16,10 @@ data class ModelDecisionFrameContext(
     val selectedBetChips: Long?,
     val minBetChips: Long?,
     val maxBetChips: Long?,
-    val equity: FrameBoundEquity?
+    val equity: FrameBoundEquity?,
+    val screenWager: ScreenWager? = null,
+    val screenDealerSeat: Int? = null,
+    val screenHeroSeat: Int? = null
 ) {
     companion object {
         const val FRAME_MAX_AGE_MS = 1_000L
@@ -33,7 +36,8 @@ data class ModelDecisionFrameContext(
                 observation.selectedBetChips, observation.minVerifiedBetChips,
                 observation.maxVerifiedBetChips,
                 observation.equityEvidence?.takeIf { it.matches(observation) }
-                    ?.copy(frameSequence = 0L))
+                    ?.copy(frameSequence = 0L), view.screenWager,
+                observation.screenDealerSeat, observation.screenHeroSeat)
         }
     }
 
@@ -101,7 +105,8 @@ object PlayerModelDecisionGuard {
             proposed.expiresAtMs - proposed.proposedAtMs > 1200L ||
             view.capturedAtMs > nowMs ||
             nowMs - view.capturedAtMs > 1200L ||
-            obs.timerRemainingMs == null || obs.timerRemainingMs < 1600L)
+            obs.timerRemainingMs == null ||
+            obs.timerRemainingMs - (nowMs - view.capturedAtMs) < 1600L)
             return refuse(PlayerProposalStatus.STALE_OR_FUTURE_RESPONSE)
         if (proposed.action !in view.legalActions)
             return refuse(PlayerProposalStatus.NOT_LEGAL)

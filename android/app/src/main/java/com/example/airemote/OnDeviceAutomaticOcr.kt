@@ -148,18 +148,31 @@ object OnDeviceAutomaticOcr {
                                         ticket.capturedAtMs - it.capturedAtMs in 0L..1_400L &&
                                         it.minimumSimilarity >= .78 && it.hole.size == 2
                                 }?.community?.size
+                                val visible = fused?.takeIf { it.status == T048ReadingStatus.OBSERVED }
+                                val contributions = visible?.seatContributionsMinor.orEmpty()
+                                val highest = contributions.values.maxOrNull()
+                                val actingSeat = regions?.fields.orEmpty().filter {
+                                    it.role == RealFieldRole.SEAT_TURN &&
+                                        it.text.trim().lowercase() in setOf("ход", "turn", "acting")
+                                }.singleOrNull()?.seatIndex
+                                val added = actingSeat?.let { seat ->
+                                    val committed = contributions[seat]
+                                    if (highest != null && committed != null && highest > committed)
+                                        mapOf(seat to highest - committed) else emptyMap()
+                                }.orEmpty()
                                 if (FrameStore.latest === frame)
                                     OnDeviceScreenOpponentHistory.ledger.observe(ticket, handNumber, board, hero, names,
-                                        fused?.takeIf { it.status == T048ReadingStatus.OBSERVED }?.actionBadges.orEmpty())
+                                        visible?.actionBadges.orEmpty(), added)
                             } else OnDeviceScreenOpponentHistory.ledger.clear()
                             OnDeviceAuthorizedPlayerCycle.offerCapture(app, frame, ticket)
-                            OnDeviceAutonomousRuntime.acceptScreenTurn(app, frame, ticket, handNumber)
+                            OnDeviceAutonomousRuntime.acceptScreenTurn(app, frame, ticket, handNumber,
+                                ScreenTablePause.detect(response.getOrNull()?.lines.orEmpty()))
                         }
                         if (fusedPublished && fused != null && !OperatorStopStore.isStopped(app)) {
                             OnDeviceOneWinVisualEffects.observer.observe(
                                 OnDeviceLiveActionControl.guard.pendingCommandForEffect()?.id,
                                 ticket, fusedAt, fused, FrameStore.confirmedTurnVisual)?.let { effect ->
-                                OnDeviceAutonomousRuntime.acceptScreenEffect(app, ticket, effect)
+                                OnDeviceAutonomousRuntime.acceptScreenEffect(app, ticket, effect, handNumber)
                             }
                         }
                     }

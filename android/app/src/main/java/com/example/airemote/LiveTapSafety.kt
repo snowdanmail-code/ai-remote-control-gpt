@@ -66,9 +66,11 @@ object LiveTapSafety {
             LiveAction.CALL -> normalized in setOf("CALL", "КОЛЛ", "УРАВНЯТЬ", "ОТВЕТИТЬ") ||
                 VirtualChipDisplayParser.parseActionAmount(label, action) != null
             LiveAction.BET -> normalized in setOf("BET", "СТАВКА", "ПОСТАВИТЬ") ||
-                VirtualChipDisplayParser.parseActionAmount(label, action) != null
+                VirtualChipDisplayParser.parseActionAmount(label, action) != null ||
+                ScreenWager.explicitAction(label) == action
             LiveAction.RAISE -> normalized in setOf("RAISE", "РЕЙЗ", "ПОВЫСИТЬ") ||
-                VirtualChipDisplayParser.parseActionAmount(label, action) != null
+                VirtualChipDisplayParser.parseActionAmount(label, action) != null ||
+                ScreenWager.explicitAction(label) == action
         }
     }
 }

@@ -36,6 +36,17 @@ object ScreenOpponentHistoryScenarios {
         observe(7, window = 8)
         check(history.summaries(key, frame).isEmpty())
         check(history.summaries(key.copy(windowGeneration = 8), frame).isEmpty())
+        val contextHistory = ScreenOpponentHistory()
+        repeat(6) { sample ->
+            val visible = if (sample >= 4) mapOf(1 to SeatCueAction.FOLD) else emptyMap()
+            val facing = if (sample in 1..3) mapOf(1 to 20L) else emptyMap()
+            val id = sample + 1L
+            contextHistory.observe(OcrFrameTicket(3, id, id * 600, key.expectedPackage, 7),
+                "hand-price", 3, 4, mapOf(1 to "PlayerBlue"), visible, facing)
+        }
+        val priced = contextHistory.summaries(key, 6).single()
+        check(priced.facedBet == 1 && priced.foldedFacingBet == 1 && priced.calledFacingBet == 0)
+        check(priced.streetSamples == listOf(0, 1, 0, 0))
         println("ScreenOpponentHistoryScenarios passed")
     }
 }

@@ -375,6 +375,12 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun screenFrameStillCurrent(command: LiveCommand): Boolean =
+        !command.screenTurn || FrameStore.latest?.let {
+            it.seq == command.basedOnFrame && it.capturedAtMs == command.sourceCapturedAtMs &&
+                FrameStore.lastActionStrip?.frameSequence == it.seq
+        } == true
+
     internal fun dispatchVerifiedTap(command: LiveCommand, area: VerifiedTapArea, onAccepted: (Boolean) -> Unit) {
         main.post {
             val now = SystemClock.elapsedRealtime()
@@ -391,7 +397,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val stopOccludesTarget = overlay != null && stopOverlay != null &&
                 area.centerX >= overlay.x && area.centerX < overlay.x + overlay.width &&
                 area.centerY >= overlay.y && area.centerY < overlay.y + overlay.height
-            if (dispatchCheck != LiveDispatchCheck.VALID ||
+            if (dispatchCheck != LiveDispatchCheck.VALID || !screenFrameStillCurrent(command) ||
                 // A table with an unseated player must never be promoted to
                 // gameplay merely because lower controls are visible.
                 OnDeviceOneWinPreSeatScanner.active() ||
@@ -428,7 +434,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 FrameStore.captureEpoch, FrameStore.isCapturing,
                 rootInActiveWindow?.packageName?.toString(), LiveGamePermissionGate.packageName(),
                 LiveForegroundProbe.snapshot()?.windowGeneration)
-            if (finalCheck != LiveDispatchCheck.VALID ||
+            if (finalCheck != LiveDispatchCheck.VALID || !screenFrameStillCurrent(command) ||
                 OperatorStopStore.isStopped(applicationContext)) {
                 OnDeviceLiveActionControl.stop()
                 onAccepted(false)
@@ -1263,7 +1269,8 @@ object LiveInputCoordinator {
         val command = LiveCommand(id, view.handKey, desired, view.captureEpoch,
             view.frameSequence, view.stateFingerprint, nowMs, view.capturedAtMs,
             evidence.windowGeneration, verifiedAmountChips.takeIf { sizedAction },
-            turnDeadlineMs.takeIf { sizedAction })
+            turnDeadlineMs, screenWager = view.screenWager.takeIf { sizedAction },
+            screenTurn = view.screenTurn)
         service.dispatchVerifiedTap(command, tap, acknowledgement)
         return initial
     }

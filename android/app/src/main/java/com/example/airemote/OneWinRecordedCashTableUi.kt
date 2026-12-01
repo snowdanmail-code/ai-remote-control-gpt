@@ -25,7 +25,8 @@ data class OneWinRecordedTableUiReading(
     val actions: List<OneWinRecordedActionLabel> = emptyList(),
     val proposedStakeCents: Long? = null,
     val evidence: String = "",
-    val confirmationBox: NormalizedTextBox? = null
+    val confirmationBox: NormalizedTextBox? = null,
+    val wagerBasis: WagerDisplayBasis = WagerDisplayBasis.UNSPECIFIED
 ) {
     // Deliberately no gesture / transaction authority.
     val authorizesGesture: Boolean get() = false
@@ -39,7 +40,7 @@ object OneWinRecordedCashTableUi {
     private fun clean(raw: String) = raw.lowercase().trim().replace(spaces, " ")
 
     private fun amountAfter(label: String): Long? =
-        VirtualChipDisplayParser.parseHundredths(confirmLabel.replaceFirst(clean(label), ""))
+        ScreenWager.displayedAmount(confirmLabel.replaceFirst(clean(label), ""))
             ?.takeIf { it > 0L }
 
     private fun lane(raw: String): Pair<OneWinRecordedAction, Long?>? {
@@ -61,7 +62,7 @@ object OneWinRecordedCashTableUi {
             it.box.centerX() in 20..990 &&
             it.text.length in 1..65 }
 
-    private fun observedBetEditor(lines: List<PositionedOcrLine>): Pair<Long, NormalizedTextBox>? {
+    private fun observedBetEditor(lines: List<PositionedOcrLine>): Triple<Long, NormalizedTextBox, WagerDisplayBasis>? {
         val controls = bottom(lines)
         fun has(word: String, from: Int, to: Int) = controls.any {
             clean(it.text) == word && it.box.centerX() in from..to
@@ -80,7 +81,12 @@ object OneWinRecordedCashTableUi {
                 kotlin.math.abs(it.box.centerY() - confirm.box.centerY()) <= 48
         }
         val numbers = inside.mapNotNull { amountAfter(it.text) }.distinct()
-        return numbers.singleOrNull()?.let { it to confirm.box }
+        val bases = inside.map { ScreenWager.basis(confirmLabel.replaceFirst(clean(it.text), "")) }
+            .filter { it != WagerDisplayBasis.UNSPECIFIED }.distinct()
+        if (bases.size > 1) return null
+        return numbers.singleOrNull()?.let {
+            Triple(it, confirm.box, bases.singleOrNull() ?: WagerDisplayBasis.UNSPECIFIED)
+        }
     }
 
     fun read(lines: List<PositionedOcrLine>): OneWinRecordedTableUiReading {
@@ -92,7 +98,7 @@ object OneWinRecordedCashTableUi {
             OneWinRecordedTablePanel.BET_SIZE_EDITOR,
             proposedStakeCents = editor.first,
             evidence = "Мин / 1/2 / Банк / Макс / Подтвердить",
-            confirmationBox = editor.second)
+            confirmationBox = editor.second, wagerBasis = editor.third)
         // A partly recognized bet editor must NOT be mistaken for legal turn
         // actions (for example, its "Банк" and "Мин" are not bets).
         if (controls.any { clean(it.text).startsWith("подтвердить") ||
@@ -171,6 +177,7 @@ class OneWinRecordedTableUiConsistency(private val maxGapMs: Long = 5_000L) {
             reading.actions.map { it.action to it.amountCents } ==
                 q.actions.map { it.action to it.amountCents } &&
             reading.proposedStakeCents == q.proposedStakeCents &&
+            reading.wagerBasis == q.wagerBasis &&
             sameConfirmationArea(reading.confirmationBox, q.confirmationBox)
         last = ticket
         previous = reading

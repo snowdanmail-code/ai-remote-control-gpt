@@ -17,8 +17,10 @@ private class VerifiedAndroidTransport(private val context: Context) : Autonomou
                                          tap: VerifiedTapArea, nowMs: Long,
                                          amountChips: Long?, turnDeadlineMs: Long): LiveCommandStatus {
         val seat = OneWinPortraitHeroSeat.inferBottomSeat(OnDeviceRealFrameRegions.activeProfile())
+        val debit = if (action == LiveAction.BET || action == LiveAction.RAISE)
+            view.screenWager?.additional ?: amountChips else amountChips
         OnDeviceOneWinVisualEffects.observer.submit(id, action, view, tap, nowMs,
-            seat, FrameStore.lastSeatRound, amountChips)
+            seat, FrameStore.lastSeatRound, debit)
         val result = LiveInputCoordinator.requestVerifiedAction(context, id, action, view, tap, nowMs,
             amountChips, turnDeadlineMs) { accepted ->
             // Android accepting a gesture is separate from the game's result.
@@ -48,6 +50,7 @@ object OnDeviceAutonomousRuntime {
     private val modelProposals = TurnScopedProposalMailbox()
     private val screenSource = ScreenPokerTurnSource()
     @Volatile private var screenArmed = false
+    private var screenPause: ScreenTablePause? = null
 
     internal fun screenModeActive(): Boolean = screenArmed
     @Volatile private var pendingTurnObservation: AutonomousObservation? = null
@@ -158,6 +161,7 @@ object OnDeviceAutonomousRuntime {
         OnDeviceVerifiedDispatchAdmission.clear()
         latestTurnCycle = turnTimeline.snapshot(SystemClock.elapsedRealtime())
         screenSource.reset()
+        screenPause = null
         screenArmed = screen
         controller = loop
         if (stopGeneration.get() != generationAtStart ||
@@ -302,7 +306,8 @@ object OnDeviceAutonomousRuntime {
     }
 
     @Synchronized internal fun acceptScreenTurn(
-        context: Context, frame: FrameInfo, ticket: OcrFrameTicket, handNumber: String?
+        context: Context, frame: FrameInfo, ticket: OcrFrameTicket, handNumber: String?,
+        pause: ScreenTablePause?
     ) {
         val origin = FrameStore.windowOrigin ?: return
         val foreground = LiveForegroundProbe.snapshot() ?: return
@@ -321,6 +326,23 @@ object OnDeviceAutonomousRuntime {
             OnDeviceCashLobbySelection.consumeScreenAutoContinuation(origin)) startIfAuthorized(context)
         if (!screenArmed) return
         val loop = controller ?: return
+        if (pause != null) {
+            if (screenPause == null) {
+                screenSource.settled()
+                modelProposals.clear()
+                OnDeviceVerifiedGptTurnRequests.reset()
+                OnDeviceVerifiedDispatchAdmission.clear()
+            }
+            screenPause = pause
+            if (loop.status().state !in setOf(AutoLoopState.WAITING_FOR_RESULT,
+                    AutoLoopState.BLOCKED_UNCERTAIN, AutoLoopState.BLOCKED_CONTEXT))
+                lastStatus = AutonomousLoopResult(AutoLoopState.WAITING_FOR_PROOF, "Пауза стола: ${pause.name}")
+            return
+        }
+        if (screenPause != null) {
+            screenPause = null
+            screenSource.pause()
+        }
         if (loop.status().state in setOf(AutoLoopState.WAITING_FOR_RESULT,
                 AutoLoopState.BLOCKED_UNCERTAIN, AutoLoopState.BLOCKED_CONTEXT)) return
         if (OnDeviceOpponentProfileSweep.status().phase !in setOf(OpponentProfileSweepPhase.OFF,
@@ -347,7 +369,7 @@ object OnDeviceAutonomousRuntime {
 
     /** A visual result can settle an already authenticated and dispatched turn only. */
     @Synchronized internal fun acceptScreenEffect(
-        context: Context, ticket: OcrFrameTicket, evidence: OneWinVisualEffect
+        context: Context, ticket: OcrFrameTicket, evidence: OneWinVisualEffect, handNumber: String?
     ) {
         val loop = controller ?: return
         val turn = pendingTurnObservation ?: return
@@ -366,6 +388,7 @@ object OnDeviceAutonomousRuntime {
             turn.foregroundPackage != ticket.sourcePackage || turn.windowGeneration != ticket.windowGeneration ||
             command.id != evidence.commandId || loop.status().commandId != command.id ||
             command.handKey != turn.handId || command.captureEpoch != ticket.captureEpoch ||
+            turn.screenDerived && handNumber?.toLongOrNull()?.let { "${turn.tableId}-$it" } != turn.handId ||
             frame.captureEpoch != ticket.captureEpoch || frame.seq != ticket.frameSequence ||
             frame.capturedAtMs != ticket.capturedAtMs ||
             frame.sourcePackage != ticket.sourcePackage || frame.windowGeneration != ticket.windowGeneration ||

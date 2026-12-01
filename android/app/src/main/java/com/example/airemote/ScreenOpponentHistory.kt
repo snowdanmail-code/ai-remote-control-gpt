@@ -12,26 +12,37 @@ data class ScreenOpponentSummary(
     val checks: Int,
     val folds: Int,
     val allIns: Int,
-    val preflopRaises: Int
+    val preflopRaises: Int,
+    val facedBet: Int = 0,
+    val foldedFacingBet: Int = 0,
+    val calledFacingBet: Int = 0,
+    val raisedFacingBet: Int = 0,
+    val postflopSamples: Int = 0,
+    val streetSamples: List<Int> = emptyList()
 ) {
     val samples: Int get() = raises + bets + calls + checks + folds + allIns
     val style: ScreenOpponentStyle get() = when {
         observedHands < 5 || samples < 12 -> ScreenOpponentStyle.UNKNOWN
         100 * (raises + bets + allIns) >= 45 * samples -> ScreenOpponentStyle.AGGRESSIVE
         100 * calls >= 50 * samples -> ScreenOpponentStyle.CALL_HEAVY
-        100 * folds >= 50 * samples -> ScreenOpponentStyle.FOLD_HEAVY
+        facedBet >= 8 && 100 * foldedFacingBet >= 55 * facedBet -> ScreenOpponentStyle.FOLD_HEAVY
         else -> ScreenOpponentStyle.MIXED
     }
 }
 
 internal class ScreenOpponentHistory {
     private data class Badge(val hand: String, val boardCount: Int, val action: SeatCueAction)
+    private data class Price(val hand: String, val boardCount: Int, val toCall: Long)
+    private data class Event(val badge: Badge, val price: Price?)
     private class Seat {
         var name: String? = null
         var candidate: String? = null
         var lastBadge: Badge? = null
         var identityReady = false
-        val hands = linkedMapOf<String, MutableSet<Badge>>()
+        var priorPrice: Price? = null
+        var agreedPrice: Price? = null
+        var badgePrice: Price? = null
+        val hands = linkedMapOf<String, MutableMap<Badge, Event>>()
     }
 
     private var session: T046TableSession? = null
@@ -48,7 +59,8 @@ internal class ScreenOpponentHistory {
     }
 
     @Synchronized fun observe(ticket: OcrFrameTicket, hand: String?, boardCount: Int?,
-                              hero: Int, names: Map<Int, String>, badges: Map<Int, SeatCueAction>) {
+                              hero: Int, names: Map<Int, String>, badges: Map<Int, SeatCueAction>,
+                              observedCallPrices: Map<Int, Long> = emptyMap()) {
         val key = T046TableSession(ticket.sourcePackage, ticket.captureEpoch, ticket.windowGeneration)
         if (!key.valid() || hero !in 0..9) return
         if (session != key) {
@@ -62,6 +74,9 @@ internal class ScreenOpponentHistory {
             for (seat in seats.values) {
                 seat.candidate = null
                 seat.lastBadge = null
+                seat.priorPrice = null
+                seat.agreedPrice = null
+                seat.badgePrice = null
             }
         }
         previous = ticket
@@ -78,25 +93,39 @@ internal class ScreenOpponentHistory {
             seat.identityReady = repeated
             if (!repeated) {
                 seat.lastBadge = null
+                seat.priorPrice = null
+                seat.agreedPrice = null
+                seat.badgePrice = null
                 continue
             }
             if (seat.name != label) {
                 seat.hands.clear()
                 seat.lastBadge = null
+                seat.priorPrice = null
+                seat.agreedPrice = null
+                seat.badgePrice = null
                 seat.name = label
             }
             val action = badges[index]
             val badge = if (hand != null && boardCount != null &&
                 boardCount in listOf(0, 3, 4, 5) && action != null)
                 Badge(hand, boardCount, action) else null
+            val shownPrice = observedCallPrices[index]
+            val price = if (hand != null && boardCount != null && shownPrice != null && shownPrice > 0L)
+                Price(hand, boardCount, shownPrice) else null
+            if (badge != seat.lastBadge) seat.badgePrice = seat.agreedPrice?.takeIf {
+                badge != null && it.hand == badge.hand && it.boardCount == badge.boardCount &&
+                    badge.action in setOf(SeatCueAction.FOLD, SeatCueAction.CALL, SeatCueAction.RAISE)
+            }
             if (badge != null && badge == seat.lastBadge) {
-                val events = seat.hands.getOrPut(badge.hand) { mutableSetOf() }
-                // One occurrence per action/street/hand avoids inflating samples
-                // when a label flickers or OCR misses intervening frames.
-                events.add(badge)
+                val events = seat.hands.getOrPut(badge.hand) { mutableMapOf() }
+                // One sample per observed action and street per hand.
+                if (badge !in events) events[badge] = Event(badge, seat.badgePrice)
                 if (seat.hands.size > 48) seat.hands.remove(seat.hands.keys.first())
             }
             seat.lastBadge = badge
+            seat.agreedPrice = price?.takeIf { it == seat.priorPrice }
+            seat.priorPrice = price
         }
     }
 
@@ -104,13 +133,19 @@ internal class ScreenOpponentHistory {
         if (session != key || previous?.frameSequence != frameSequence) return emptyList()
         return seats.toSortedMap().mapNotNull { (index, seat) ->
             if (!seat.identityReady || seat.hands.isEmpty()) return@mapNotNull null
-            val events = seat.hands.values.flatten()
-            val counts = events.groupingBy { it.action }.eachCount()
+            val events = seat.hands.values.flatMap { it.values }
+            val counts = events.groupingBy { it.badge.action }.eachCount()
+            val faced = events.filter { it.price != null }
             fun count(action: SeatCueAction): Int = counts[action] ?: 0
             ScreenOpponentSummary(index, seat.hands.size, count(SeatCueAction.RAISE),
                 count(SeatCueAction.BET), count(SeatCueAction.CALL), count(SeatCueAction.CHECK),
                 count(SeatCueAction.FOLD), count(SeatCueAction.ALL_IN),
-                events.count { it.boardCount == 0 && it.action == SeatCueAction.RAISE })
+                events.count { it.badge.boardCount == 0 && it.badge.action == SeatCueAction.RAISE },
+                faced.size, faced.count { it.badge.action == SeatCueAction.FOLD },
+                faced.count { it.badge.action == SeatCueAction.CALL },
+                faced.count { it.badge.action == SeatCueAction.RAISE },
+                events.count { it.badge.boardCount > 0 },
+                listOf(0, 3, 4, 5).map { board -> events.count { it.badge.boardCount == board } })
         }
     }
 }

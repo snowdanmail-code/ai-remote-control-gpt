@@ -31,6 +31,22 @@ object OneWinBetEditorScenarios {
         val oneShot = gate()
         check(oneShot.consume(snapshot, "cmd", 4_100, 6_000) == box)
         check(oneShot.consume(snapshot, "cmd", 4_110, 6_000) == null)
-        println("OneWinBetEditorScenarios: 14 checks passed")
+        val raise = requireNotNull(ScreenWager.from("Рейз на 0.20", LiveAction.RAISE, 40, 200))
+        check(raise.total == 60L && raise.additional == 20L)
+        check(ScreenWager.from("Рейз до 0.60", LiveAction.RAISE, 40, 200)?.total == 60L)
+        check(ScreenWager.from("Рейз 0.60", LiveAction.RAISE, 40, 200) == null)
+        check(!raise.matchesAmount(20, WagerDisplayBasis.TOTAL))
+        check(!raise.matchesAmount(60, WagerDisplayBasis.UNSPECIFIED))
+        val screenCommand = command.copy(action = LiveAction.RAISE, verifiedWagerChips = 60,
+            screenWager = raise, screenTurn = true)
+        val raised = snapshot.copy(reading = reading.copy(proposedStakeCents = 20,
+            wagerBasis = WagerDisplayBasis.ADDITIONAL))
+        check(OneWinBetEditorContinuation(screenCommand, "game.example", 1080, 2340, 2_150)
+            .consume(raised, "cmd", 4_100, 6_000) == box)
+        check(ScreenTablePause.detect(listOf(PositionedOcrLine("Side pot 2", box))) == ScreenTablePause.SIDE_POTS)
+        check(ScreenTablePause.detect(listOf(PositionedOcrLine("Переподключение", box))) == ScreenTablePause.RECONNECTING)
+        check(LiveDispatchFreshness.verify(screenCommand.copy(verifiedWagerDeadlineMs = 2_220), 2_100,
+            7, true, "game.example", "game.example", 9) == LiveDispatchCheck.TURN_EXPIRED)
+        println("OneWinBetEditorScenarios passed")
     }
 }

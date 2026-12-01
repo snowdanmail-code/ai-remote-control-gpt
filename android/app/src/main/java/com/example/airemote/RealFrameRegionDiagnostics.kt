@@ -5,7 +5,7 @@ package com.example.airemote
  * Coordinates are per-JPEG normalized [0,1000], NEVER tap coordinates.
  * The operator must measure these on an authentic frame; no baked-in 1win layout.
  */
-enum class RealFieldRole { SEAT_ACTION, SEAT_STACK, SEAT_NAME, SEAT_CONTRIBUTION, SEAT_TURN,
+enum class RealFieldRole { SEAT_ACTION, SEAT_STACK, SEAT_NAME, SEAT_CONTRIBUTION, SEAT_TURN, SEAT_DEALER,
     SEAT_AVATAR, SEAT_CARD_BACK,
     PROFILE_DISMISS, POT, TIMER, HERO_FOLD, HERO_CHECK_CALL, HERO_BET_RAISE }
 

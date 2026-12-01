@@ -96,10 +96,11 @@ class ActionControlDiagnostics(
                 "bet", "ставка", "поставить" -> ExactActionCandidate.BET
                 "raise", "рейз", "повысить" -> ExactActionCandidate.RAISE
                 else -> when {
-                    VirtualChipDisplayParser.parseActionAmount(raw, LiveAction.BET) != null ->
+                    VirtualChipDisplayParser.parseActionAmount(raw, LiveAction.BET) != null ||
+                        ScreenWager.explicitAction(raw) == LiveAction.BET ->
                         ExactActionCandidate.BET
-                    VirtualChipDisplayParser.parseActionAmount(raw, LiveAction.RAISE) != null ->
-                        ExactActionCandidate.RAISE
+                    VirtualChipDisplayParser.parseActionAmount(raw, LiveAction.RAISE) != null ||
+                        ScreenWager.explicitAction(raw) == LiveAction.RAISE -> ExactActionCandidate.RAISE
                     else -> null
                 }
             }

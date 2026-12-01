@@ -13,6 +13,9 @@ internal class ScreenPokerTurnSource {
     private var closedFrames = 0
     private var serial = 0L
     private var currentFingerprint: String? = null
+    private var lastHand: Long? = null
+    private var lastBoard: List<String>? = null
+    private var lastHole: List<String>? = null
 
     fun reset() {
         prior = null
@@ -20,6 +23,15 @@ internal class ScreenPokerTurnSource {
         closedFrames = 0
         serial = 0
         currentFingerprint = null
+        lastHand = null
+        lastBoard = null
+        lastHole = null
+    }
+
+    fun pause() {
+        prior = null
+        lastClosed = null
+        closedFrames = 0
     }
 
     fun settled() {
@@ -103,15 +115,27 @@ internal class ScreenPokerTurnSource {
         val stack = heroSeat?.let { reading.seatStacksMinor[it] }
         if (cost > 0L && (stack == null || cost > stack)) return null
         val sized = listOfNotNull(taps[LiveAction.BET], taps[LiveAction.RAISE]).singleOrNull()
-        val amount = if (sized != null && stack != null)
-            VirtualChipDisplayParser.parseActionAmount(sized.recognizedLabel, sized.exactAction)
-                ?.takeIf { it > 0L && it <= stack } else null
-        if (amount == null) {
+        val committed = heroSeat?.let { reading.seatContributionsMinor[it] }
+            ?: 0L.takeIf { stage == HandStage.PREFLOP && cost == 0L &&
+                controls.stable.none { it.action == ExactActionCandidate.RAISE } }
+        val wager = sized?.let { ScreenWager.from(it.recognizedLabel, it.exactAction, committed, stack) }
+        val amount = wager?.total
+        if (wager == null) {
             taps.remove(LiveAction.BET)
             taps.remove(LiveAction.RAISE)
         }
-        val fingerprint = "${cards.hole}:${cards.community}:$pot:$cost:$amount:${taps.keys.sortedBy { it.name }}"
-        val handNumber = recordedHandId ?: return null
+        val handNumber = recordedHandId?.toLongOrNull() ?: return null
+        val previousHand = lastHand
+        val previousBoard = lastBoard
+        if (previousHand != null &&
+            (handNumber < previousHand ||
+                handNumber > previousHand && stage != HandStage.PREFLOP ||
+                handNumber == previousHand && (cards.hole != lastHole ||
+                    previousBoard != null && cards.community.take(previousBoard.size) != previousBoard))) return null
+        val dealer = regions.fields.singleOrNull {
+            it.role == RealFieldRole.SEAT_DEALER && it.text.trim().uppercase() == "D"
+        }?.seatIndex
+        val fingerprint = "${cards.hole}:${cards.community}:$pot:$cost:$wager:$dealer:${taps.keys.sortedBy { it.name }}"
         val evidence = Evidence(ticket, "$handNumber:$fingerprint", seconds)
         prior = evidence
         if (old == null || !old.ticket.sameWindow(ticket) || old.fingerprint != evidence.fingerprint ||
@@ -120,16 +144,20 @@ internal class ScreenPokerTurnSource {
             seconds > old.seconds) return null
         val table = "screen-${ticket.captureEpoch}-${ticket.windowGeneration}"
         val hand = "$table-$handNumber"
+        lastHand = handNumber
+        lastBoard = cards.community.toList()
+        lastHole = cards.hole.toList()
         if (currentFingerprint != null && currentFingerprint != evidence.fingerprint) serial++
         currentFingerprint = evidence.fingerprint
         val view = VerifiedLiveView(ticket.captureEpoch, ticket.frameSequence, ticket.capturedAtMs,
-            hand, fingerprint, true, true, true, true, taps.keys.toSet())
+            hand, fingerprint, true, true, true, true, taps.keys.toSet(),
+            screenWager = wager, screenTurn = true)
         // One second accounts for integer countdown rounding before dispatch.
         return AutonomousObservation(view, table, hand, "$table-$serial", ticket.sourcePackage,
             ticket.windowGeneration, true, true, stage, (seconds - 1L) * 1_000L,
             pot, cost, taps, selectedBetChips = amount, minVerifiedBetChips = amount,
             maxVerifiedBetChips = amount, independentlyMatchedCards = VerifiedDecisionCards(cards.hole, cards.community),
-            screenDerived = true)
+            screenDerived = true, screenHeroSeat = heroSeat, screenDealerSeat = dealer)
     }
 
     private fun OcrFrameTicket.sameWindow(other: OcrFrameTicket): Boolean =

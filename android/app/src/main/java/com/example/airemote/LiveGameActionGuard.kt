@@ -25,7 +25,9 @@ data class VerifiedLiveView(
     /** Legacy diagnostic flag: not sufficient to confirm an OS/game action. */
     val actionEffectVerified: Boolean = false,
     val verifiedEffectTicket: VerifiedEffectTicket? = null,
-    val screenEffectFrame: OcrFrameTicket? = null
+    val screenEffectFrame: OcrFrameTicket? = null,
+    val screenWager: ScreenWager? = null,
+    val screenTurn: Boolean = false
 )
 
 data class LiveCommand(
@@ -39,7 +41,9 @@ data class LiveCommand(
     val sourceCapturedAtMs: Long = createdMs,
     val expectedWindowGeneration: Long = -1L,
     val verifiedWagerChips: Long? = null,
-    val verifiedWagerDeadlineMs: Long? = null
+    val verifiedWagerDeadlineMs: Long? = null,
+    val screenWager: ScreenWager? = null,
+    val screenTurn: Boolean = false
 )
 
 /** Block duplicate dispatch even when Android callback or network response is delayed. */

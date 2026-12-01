@@ -30,6 +30,9 @@ internal class OneWinBetEditorContinuation(
         val turnDeadline = command.verifiedWagerDeadlineMs ?: return null
         val reading = snapshot.reading
         val target = reading.confirmationBox ?: return null
+        val shown = reading.proposedStakeCents ?: return null
+        val amountMatches = command.screenWager?.matchesAmount(shown, reading.wagerBasis)
+            ?: (shown == amount && !command.screenTurn)
         if (consumed || pendingId != command.id || amount <= 0L ||
             command.action !in setOf(LiveAction.BET, LiveAction.RAISE) ||
             snapshot.sourcePackage != packageName ||
@@ -43,7 +46,7 @@ internal class OneWinBetEditorContinuation(
             nowMs - snapshot.latestCapturedAtMs !in 0L..2_000L ||
             nowMs >= deadlineMs || nowMs >= turnDeadline - 160L ||
             reading.panel != OneWinRecordedTablePanel.BET_SIZE_EDITOR ||
-            reading.proposedStakeCents != amount || !target.valid() ||
+            !amountMatches || !target.valid() ||
             target.centerX() !in 680..975 || target.centerY() !in 900..969) return null
         consumed = true
         return target

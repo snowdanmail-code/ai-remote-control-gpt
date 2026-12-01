@@ -79,6 +79,36 @@ object T043GptDecisionContract {
             callChips = observation.callChips
         )) ?: return null
         val trustedEquity = observation.equityEvidence?.takeIf { it.matches(observation) }
+        if (observation.screenDerived && turnContext == null) {
+            val encodedProfiles = screenOpponents.sortedBy { it.seat }.map { player ->
+                listOf(player.seat, player.observedHands, player.raises, player.bets,
+                    player.calls, player.checks, player.folds, player.allIns, player.preflopRaises,
+                    player.facedBet, player.foldedFacingBet, player.calledFacingBet, player.raisedFacingBet,
+                    player.style.name, player.streetSamples)
+            }
+            val data = JSONObject()
+                .put("c", JSONArray(normalizedCards))
+                .put("a", JSONArray(view.legalActions.map { it.name }.sorted()))
+                .put("m", JSONArray(listOf(observation.potChips, observation.callChips,
+                    observation.selectedBetChips, observation.minVerifiedBetChips, observation.maxVerifiedBetChips)))
+                .put("t", observation.timerRemainingMs ?: JSONObject.NULL)
+                .put("q", JSONArray(listOf(math.bestHand?.category?.name, math.bestHand?.tiebreak,
+                    math.potOddsRequiredEquity, trustedEquity?.potShare, trustedEquity?.provenance)))
+                .put("s", JSONArray(listOf(observation.screenHeroSeat, observation.screenDealerSeat)))
+            view.screenWager?.let { data.put("w", JSONArray(listOf(it.committed, it.basis.name))) }
+            if (encodedProfiles.isNotEmpty()) data.put("p", JSONArray(encodedProfiles))
+            if (observedSeatActions.isNotEmpty()) data.put("b", JSONArray(observedSeatActions.toSortedMap()
+                .map { (seat, action) -> listOf(seat, action.name) }))
+            val request = "NLHE virtual chips. c=2 hole then board; a=legal; m=pot,call,selected,min,max; " +
+                "t=ms; q=category,kickers,pot odds,equity,source; s=hero,button; w=committed,display basis; b=badges. " +
+                (if (encodedProfiles.isEmpty()) "" else
+                    "p=seat,hands,raise,bet,call,check,fold,all-in,preflop raise,faced bet,fold/call/raise facing bet,style,street samples (P/F/T/R). " +
+                        "Screen samples are partial. Adjust only to repeat evidence; otherwise baseline. ") +
+                "Use ranges, position, odds and value/bluff lines. Unknown stays unknown. " +
+                "Return only JSON {schema,action,amount_chips}; schema=$SCHEMA; action in a; " +
+                "BET/RAISE amount=selected total, else null.\n" + data
+            return request.takeIf { it.length <= 1_600 }
+        }
         val mathJson = JSONObject()
             .put("made_hand", math.bestHand?.category?.name ?: JSONObject.NULL)
             .put("made_hand_kickers", math.bestHand?.let { JSONArray(it.tiebreak) } ?: JSONObject.NULL)
