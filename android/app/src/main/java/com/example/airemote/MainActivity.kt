@@ -687,10 +687,8 @@ class MainActivity : Activity() {
                 startActivityForResult(intent, spectatorExportRequest)
             }
         }
-        label("AUTO: режим виртуальных фишек. Без внешнего подтверждения раздачи доступен только " +
-            "ограниченный бесплатный CHECK при точной кнопке Android и свежих картах. " +
-            "CALL, FOLD, BET, RAISE НЕ выполняются. " +
-            "Полный ИИ-игрок потребует подтверждённого источника игровых данных.")
+        label("AUTO: ChatGPT принимает решение после подтверждения посадки, " +
+            "карт, таймера и кнопок на свежих кадрах.")
         button("РАЗРЕШИТЬ КАСАНИЯ ДЛЯ ПОДТВЕРЖДЁННОГО ПРИЛОЖЕНИЯ") {
             requestAutomationAuthorization()
         }

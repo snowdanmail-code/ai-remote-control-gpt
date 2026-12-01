@@ -27,7 +27,8 @@ object OnDeviceAutomaticOcr {
 
     @Synchronized private fun acquire(epoch: Long, now: Long): Boolean {
         if (lastEpoch != epoch) { assembler.reset(); lastEpoch = epoch; lastStartedAt = -INTERVAL_MS }
-        if (inFlight || now < lastStartedAt || now - lastStartedAt < INTERVAL_MS) return false
+        val interval = if (OnDeviceAutonomousRuntime.screenModeActive()) 550L else INTERVAL_MS
+        if (inFlight || now < lastStartedAt || now - lastStartedAt < interval) return false
         inFlight = true
         lastStartedAt = now
         return true
@@ -127,7 +128,10 @@ object OnDeviceAutomaticOcr {
                             OnDeviceOneWinVisualEffects.publishTurn(ticket, fusedAt, fused,
                                 FrameStore.confirmedTurnVisual, actions)
                         }
-                        if (fusedPublished) OnDeviceAuthorizedPlayerCycle.offerCapture(app, frame, ticket)
+                        if (fusedPublished) {
+                            OnDeviceAuthorizedPlayerCycle.offerCapture(app, frame, ticket)
+                            OnDeviceAutonomousRuntime.acceptScreenTurn(app, frame, ticket)
+                        }
                         if (fusedPublished && fused != null && !OperatorStopStore.isStopped(app)) {
                             OnDeviceOneWinVisualEffects.observer.observe(
                                 OnDeviceLiveActionControl.guard.pendingCommandForEffect()?.id,

@@ -20,6 +20,7 @@ data class ModelDecisionFrameContext(
 ) {
     companion object {
         const val FRAME_MAX_AGE_MS = 1_000L
+        const val SCREEN_REPLY_MAX_AGE_MS = 5_000L
 
         fun from(observation: AutonomousObservation): ModelDecisionFrameContext? {
             val cards = observation.independentlyMatchedCards ?: return null
@@ -38,8 +39,9 @@ data class ModelDecisionFrameContext(
 
     fun matchesNext(observation: AutonomousObservation, nowMs: Long): Boolean {
         val current = from(observation) ?: return false
+        val maxAge = if (observation.screenDerived) SCREEN_REPLY_MAX_AGE_MS else FRAME_MAX_AGE_MS
         if (current.capturedAtMs <= capturedAtMs || current.capturedAtMs > nowMs ||
-            nowMs - capturedAtMs > FRAME_MAX_AGE_MS) return false
+            nowMs - capturedAtMs > maxAge) return false
         return current.copy(capturedAtMs = capturedAtMs) == this
     }
 }

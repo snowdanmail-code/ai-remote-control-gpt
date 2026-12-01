@@ -15,8 +15,28 @@ class VerifiedDispatchAdmission(private val maxLifeMs: Long = 1_200L) {
     @Synchronized fun clear() { current = null }
     @Synchronized fun admit(view: VerifiedLiveView, pkg: String, generation: Long,
         nowMs: Long, trustedExternalBinding: Boolean, stopped: Boolean): Boolean {
+        if (!trustedExternalBinding) {
+            clear()
+            return false
+        }
+        return issue(view, pkg, generation, nowMs, stopped)
+    }
+
+    @Synchronized internal fun admitScreenTurn(observation: AutonomousObservation, nowMs: Long,
+                                              stopped: Boolean): Boolean {
+        if (!observation.screenDerived || !observation.tableHandIndependentlyVerified ||
+            !observation.windowIndependentlyVerified) {
+            clear()
+            return false
+        }
+        return issue(observation.view, observation.foregroundPackage,
+            observation.windowGeneration, nowMs, stopped)
+    }
+
+    private fun issue(view: VerifiedLiveView, pkg: String, generation: Long,
+                      nowMs: Long, stopped: Boolean): Boolean {
         clear()
-        if (stopped || !trustedExternalBinding || pkg.isBlank() || generation < 0L ||
+        if (stopped || pkg.isBlank() || generation < 0L ||
             !view.foregroundVerified || !view.stageVerified || !view.turnVerified ||
             !view.exactLabelsVerified || view.handKey.isBlank() || view.legalActions.isEmpty() ||
             view.captureEpoch < 0L || view.frameSequence <= 0L ||

@@ -301,15 +301,23 @@ object T043GptDecisionContract {
         // A response that arrived after the authenticated frame is stale
         // regardless of the model's view of the remaining timer.
         val view = observation.view
+        val screenReply = observation.screenDerived && allowMatchingLaterFrame
+        val maxReplyAge = if (screenReply) ModelDecisionFrameContext.SCREEN_REPLY_MAX_AGE_MS
+            else MAX_FRAME_AGE_MS
         if (nowMs < view.capturedAtMs ||
-            nowMs - view.capturedAtMs > MAX_FRAME_AGE_MS ||
+            nowMs - view.capturedAtMs > maxReplyAge ||
             observation.handId.isBlank() || observation.turnId.isBlank())
             return Review(false, "STALE_FRAME")
         val proposal = PlayerModelProposal(action, observation.handId,
             observation.turnId, view.captureEpoch, view.frameSequence,
-            observation.windowGeneration, nowMs, nowMs + 200L, amount,
+            observation.windowGeneration, nowMs, nowMs + (if (screenReply) 1_200L else 200L), amount,
             if (allowMatchingLaterFrame) ModelDecisionFrameContext.from(observation) else null)
-        val outcome = PlayerModelDecisionGuard.inspect(observation, proposal, nowMs)
+        // Screen advice can outlive the original JPEG, but it will only execute
+        // on a newer fresh frame that still matches all of the original facts.
+        val reviewAt = if (screenReply) view.capturedAtMs else nowMs
+        val initial = if (screenReply) proposal.copy(proposedAtMs = reviewAt,
+            expiresAtMs = reviewAt + 1_200L) else proposal
+        val outcome = PlayerModelDecisionGuard.inspect(observation, initial, reviewAt)
         return if (outcome.status == PlayerProposalStatus.ACCEPTABLE_CANDIDATE)
             Review(true, "ACCEPTABLE_CANDIDATE_NOT_A_GESTURE", proposal)
         else Review(false, outcome.status.name)

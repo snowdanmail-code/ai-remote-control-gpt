@@ -110,6 +110,13 @@ object OnDeviceCashLobbySelection {
         return true
     }
 
+    @Synchronized internal fun consumeScreenAutoContinuation(origin: WindowOriginAssessment): Boolean {
+        if (!pendingAutoContinuation || current.phase != CashLobbySelectionPhase.ENTRY_SUBMITTED ||
+            !OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(origin)) return false
+        pendingAutoContinuation = false
+        return true
+    }
+
     @Synchronized fun onCaptureTick(nowMs: Long) {
         if (!scanning()) return
         val phase = current.phase

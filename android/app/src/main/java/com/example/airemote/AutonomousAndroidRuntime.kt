@@ -46,6 +46,10 @@ object OnDeviceAutonomousRuntime {
     private val stopGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     private var strategy: AutonomousStrategy? = null
     private val modelProposals = TurnScopedProposalMailbox()
+    private val screenSource = ScreenPokerTurnSource()
+    @Volatile private var screenArmed = false
+
+    internal fun screenModeActive(): Boolean = screenArmed
     @Volatile private var pendingTurnObservation: AutonomousObservation? = null
     @Volatile private var lastStatus = AutonomousLoopResult(AutoLoopState.STOPPED, "AUTO выключен")
     @Volatile private var lastDiagnostic: String = "Фоновое OCR ещё не поступало"
@@ -98,7 +102,7 @@ object OnDeviceAutonomousRuntime {
     fun offerFrameBoundModelAdvice(context: Context, candidate: PlayerModelProposal): Boolean {
         if (CaptureObservationMode.isSpectator() || OperatorStopStore.isStopped(context) ||
             !FrameStore.isCapturing || !LiveGamePermissionGate.permitted() ||
-            identityBinding == null) return false
+            (identityBinding == null && !screenArmed)) return false
         return modelProposals.offer(candidate)
     }
 
@@ -117,18 +121,16 @@ object OnDeviceAutonomousRuntime {
             OperatorStopStore.isStopped(context) || !FrameStore.isCapturing ||
             !LiveGamePermissionGate.permitted() || !LiveForegroundProbe.connected() ||
             strategy == null) return false
-        if (identityBinding == null) {
-            lastStatus = AutonomousLoopResult(AutoLoopState.BLOCKED_CONTEXT,
-                "AUTO ждёт подтверждённый источник раздачи и хода для ChatGPT")
-            return false
-        }
-        // Full autonomy is possible ONLY through the installed provider
-        // bridge that verifies the entire state + action effect signatures.
-        // A bare identity verifier must not bypass the signed-packet gate.
+        if (controller != null) return true
+        if (!ChatGptCloudBridge.planUsageAuthorized(context)) return false
         val route = TrustedPlayerInputPolicy.route(
             OnDeviceAuthorizedPlayerCycle.providerConnected(),
             OnDeviceAuthorizedPlayerFeed.available())
-        if (route == TrustedPlayerInputRoute.NONE || route == TrustedPlayerInputRoute.CONFLICT) {
+        val screen = route == TrustedPlayerInputRoute.NONE && identityBinding == null &&
+            FrameStore.windowOrigin?.let { OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(it) } == true &&
+            OnDeviceRealFrameRegions.configured()
+        if (route == TrustedPlayerInputRoute.CONFLICT ||
+            (!screen && (route == TrustedPlayerInputRoute.NONE || identityBinding == null))) {
             lastStatus = AutonomousLoopResult(AutoLoopState.BLOCKED_CONTEXT,
                 if (route == TrustedPlayerInputRoute.CONFLICT)
                     "Конфликт двух источников игры; отключите их и подключите только один"
@@ -137,7 +139,7 @@ object OnDeviceAutonomousRuntime {
         }
         // STOP revokes result authority. Do not arm a verified multi-action
         // player while post-action confirmation has no authenticated verifier.
-        if (!OnDeviceEffectAuthority.configured()) {
+        if (!screen && !OnDeviceEffectAuthority.configured()) {
             lastStatus = AutonomousLoopResult(AutoLoopState.BLOCKED_CONTEXT,
                 "Нет проверенного источника подтверждения результатов; повторный ARM запрещён")
             return false
@@ -155,11 +157,14 @@ object OnDeviceAutonomousRuntime {
         identityBinding?.reset()
         OnDeviceVerifiedDispatchAdmission.clear()
         latestTurnCycle = turnTimeline.snapshot(SystemClock.elapsedRealtime())
+        screenSource.reset()
+        screenArmed = screen
         controller = loop
         if (stopGeneration.get() != generationAtStart ||
             OperatorStopStore.isStopped(context) || !LiveGamePermissionGate.permitted()) {
             loop.requestAbort()
             if (controller === loop) controller = null
+            screenArmed = false
             lastStatus = AutonomousLoopResult(AutoLoopState.STOPPED, "STOP во время запуска")
             return false
         }
@@ -188,6 +193,47 @@ object OnDeviceAutonomousRuntime {
         if (controller === loop) publishLoopResult(terminal, nowMs)
     }
 
+    @Synchronized internal fun acceptScreenTurn(context: Context, frame: FrameInfo, ticket: OcrFrameTicket) {
+        val origin = FrameStore.windowOrigin ?: return
+        val foreground = LiveForegroundProbe.snapshot() ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (CaptureObservationMode.isSpectator() || OperatorStopStore.isStopped(context) ||
+            !LiveGamePermissionGate.permitted() || !FrameStore.isCapturing || FrameStore.latest !== frame ||
+            LiveGamePermissionGate.packageName() != ticket.sourcePackage ||
+            foreground.packageName != ticket.sourcePackage ||
+            foreground.windowGeneration != ticket.windowGeneration ||
+            now - foreground.atMs !in 0L..LiveTapSafety.MAX_FOREGROUND_AGE_MS ||
+            !OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(origin) ||
+            origin.observedPackage != ticket.sourcePackage ||
+            origin.windowGeneration != ticket.windowGeneration ||
+            origin.captureEpoch != ticket.captureEpoch) return
+        if (controller == null &&
+            OnDeviceCashLobbySelection.consumeScreenAutoContinuation(origin)) startIfAuthorized(context)
+        if (!screenArmed) return
+        val loop = controller ?: return
+        if (loop.status().state in setOf(AutoLoopState.WAITING_FOR_RESULT,
+                AutoLoopState.BLOCKED_UNCERTAIN, AutoLoopState.BLOCKED_CONTEXT)) return
+        if (OnDeviceOpponentProfileSweep.status().phase !in setOf(OpponentProfileSweepPhase.OFF,
+                OpponentProfileSweepPhase.COMPLETE, OpponentProfileSweepPhase.BLOCKED,
+                OpponentProfileSweepPhase.WAITING_TABLE)) return
+        val metrics = context.resources.displayMetrics
+        val viewport = CaptureViewport(frame.width, frame.height, metrics.widthPixels,
+            metrics.heightPixels, 0, 0, metrics.widthPixels, metrics.heightPixels)
+        val obs = screenSource.observe(ticket, now, frame, FrameStore.confirmedTurnVisual,
+            FrameStore.lastActionStrip, FrameStore.lastRealFrameRegions, FrameStore.lastSeatRound,
+            viewport, OneWinPortraitHeroSeat.inferBottomSeat(OnDeviceRealFrameRegions.activeProfile())) ?: return
+        if (FrameStore.latest !== frame || !OnDeviceVerifiedDispatchAdmission.gate.admitScreenTurn(
+                obs, now, OperatorStopStore.isStopped(context))) return
+        val result = loop.onVerifiedObservation(obs, now,
+            operatorStopped = OperatorStopStore.isStopped(context), captureActive = FrameStore.isCapturing,
+            externalAutomationAllowed = LiveGamePermissionGate.permitted())
+        if (controller !== loop) return
+        if (result.state == AutoLoopState.WAITING_FOR_RESULT) pendingTurnObservation = obs
+        publishLoopResult(result, now)
+        if (result.state == AutoLoopState.WAITING_FOR_DECISION)
+            OnDeviceVerifiedGptTurnRequests.schedule(context, obs, frame.playerCardsAtCapture)
+    }
+
     /** Called only by an independently authenticated, frame-bound game state producer. */
     @Synchronized fun acceptVerifiedObservation(context: Context, obs: AutonomousObservation?,
                                                 sourceProof: ExternalTurnAttestation? = null): AutonomousLoopResult {
@@ -195,6 +241,7 @@ object OnDeviceAutonomousRuntime {
             stop("Режим наблюдателя: любые игровые действия запрещены")
             return lastStatus
         }
+        if (screenArmed) return lastStatus
         val loop = controller ?: return lastStatus
         val frame = FrameStore.latest
         val origin = FrameStore.windowOrigin
@@ -333,6 +380,7 @@ object OnDeviceAutonomousRuntime {
     private fun publishLoopResult(result: AutonomousLoopResult, now: Long) {
         if (result.state != AutoLoopState.WAITING_FOR_RESULT) pendingTurnObservation = null
         if (result.state == AutoLoopState.CONFIRMED) {
+            if (screenArmed) screenSource.settled()
             identityBinding?.reset()
             turnTimeline.reset("Ход подтверждён; ожидание новых кадров")
             latestTurnCycle = turnTimeline.snapshot(now)
@@ -367,6 +415,7 @@ object OnDeviceAutonomousRuntime {
         latestTurnCycle = TurnCycleReport(TurnCyclePhase.UNKNOWN, 0L, -1L, reason)
         controller?.requestAbort()
         controller = null
+        screenArmed = false
         pendingTurnObservation = null
         lastStatus = AutonomousLoopResult(AutoLoopState.STOPPED, reason)
         return lastStatus
@@ -399,7 +448,7 @@ object OnDeviceAutonomousRuntime {
         identityBinding != null && !OnDeviceEffectAuthority.configured() ->
             "После STOP требуется повторно подключить доверенное подтверждение результатов"
         identityBinding == null ->
-            "ChatGPT нужен подтверждённый источник раздачи и хода"
+            "Экранный режим ждёт подтверждённую посадку, калибровку, карты, таймер и кнопки"
         else -> "Касания разрешены; автоцикл ждёт независимое подтверждение стола, раздачи, хода и точных кнопок"
     }
 

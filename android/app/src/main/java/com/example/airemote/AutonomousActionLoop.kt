@@ -35,7 +35,8 @@ data class AutonomousObservation(
     /** Strict pre-verified raise range; unknown bounds prohibit BET/RAISE. */
     val minVerifiedBetChips: Long? = null,
     val maxVerifiedBetChips: Long? = null,
-    val independentlyMatchedCards: VerifiedDecisionCards? = null
+    val independentlyMatchedCards: VerifiedDecisionCards? = null,
+    val screenDerived: Boolean = false
 )
 
 data class AutonomousDecision(

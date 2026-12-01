@@ -45,6 +45,18 @@ object PlayerModelDecisionScenarios {
             PlayerProposalStatus.BUTTON_UNVERIFIED, "no button")
         ok(guard.inspect(obs, p().copy(amountChips=1L), 1100).status ==
             PlayerProposalStatus.UNSAFE_AMOUNT, "no call amount suggestion")
+        val screen = obs.copy(screenDerived = true,
+            independentlyMatchedCards = VerifiedDecisionCards(listOf("AS", "KH"),
+                listOf("2S", "3H", "4C", "5D")))
+        val later = screen.copy(view = screen.view.copy(frameSequence = 34, capturedAtMs = 3_600))
+        val advice = p().copy(proposedAtMs = 3_700, expiresAtMs = 4_900,
+            originalFrameContext = requireNotNull(ModelDecisionFrameContext.from(screen)))
+        ok(guard.inspect(later, advice, 3_800).status == PlayerProposalStatus.ACCEPTABLE_CANDIDATE,
+            "screen advice uses a newer matching fresh frame")
+        ok(guard.inspect(later.copy(potChips = 121), advice, 3_800).status ==
+            PlayerProposalStatus.WRONG_HAND_OR_TURN, "changed pot invalidates advice")
+        ok(guard.inspect(later.copy(screenDerived = false), advice, 3_800).status ==
+            PlayerProposalStatus.WRONG_HAND_OR_TURN, "signed route keeps the original age limit")
         println("PlayerModelDecisionScenarios: $passed/$passed passed")
     }
 }

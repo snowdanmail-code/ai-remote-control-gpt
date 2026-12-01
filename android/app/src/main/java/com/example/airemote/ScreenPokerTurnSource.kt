@@ -1,0 +1,137 @@
+package com.example.airemote
+
+/**
+ * Interprets a seated, operator-approved screen session. The identities
+ * below are local to this capture; they do not designate platform records.
+ */
+internal class ScreenPokerTurnSource {
+    private data class Evidence(
+        val ticket: OcrFrameTicket, val fingerprint: String, val seconds: Long
+    )
+    private var prior: Evidence? = null
+    private var lastClosed: OcrFrameTicket? = null
+    private var closedFrames = 0
+    private var serial = 0L
+    private var currentFingerprint: String? = null
+
+    fun reset() {
+        prior = null
+        lastClosed = null
+        closedFrames = 0
+        serial = 0
+        currentFingerprint = null
+    }
+
+    fun settled() {
+        prior = null
+        lastClosed = null
+        closedFrames = 0
+        currentFingerprint = null
+        serial++
+    }
+
+    fun observe(
+        ticket: OcrFrameTicket, now: Long, frame: FrameInfo, display: ConfirmedTurnDisplay?,
+        controls: ActionStripReport?, regions: RegionObservationReport?, reading: T048Reading?,
+        viewport: CaptureViewport, heroSeat: Int?
+    ): AutonomousObservation? {
+        val old = prior
+        prior = null
+        if (frame.seq != ticket.frameSequence || frame.capturedAtMs != ticket.capturedAtMs ||
+            now - ticket.capturedAtMs !in 0L..1_000L || display == null ||
+            display.captureEpoch != ticket.captureEpoch ||
+            ticket.capturedAtMs - display.capturedAtMs !in 0L..500L) {
+            prior = null
+            lastClosed = null
+            closedFrames = 0
+            return null
+        }
+        if (display.state == TurnDisplayState.WAITING || display.state == TurnDisplayState.PREACTION) {
+            prior = null
+            val last = lastClosed
+            if (last != null && last.sameWindow(ticket) &&
+                ticket.frameSequence > last.frameSequence &&
+                ticket.capturedAtMs - last.capturedAtMs in 100L..2_800L) {
+                closedFrames++
+            } else {
+                closedFrames = 1
+            }
+            lastClosed = ticket
+            if (closedFrames == 2 && currentFingerprint != null) {
+                currentFingerprint = null
+                serial++
+            }
+            return null
+        }
+        lastClosed = null
+        closedFrames = 0
+        if (display.state != TurnDisplayState.READY ||
+            controls?.status != ActionStripStatus.STABLE_DIAGNOSTIC ||
+            controls.frameSequence != ticket.frameSequence ||
+            regions?.status != RegionObservationStatus.OBSERVED ||
+            regions.frameSequence != ticket.frameSequence ||
+            reading?.status != T048ReadingStatus.OBSERVED || reading.frameSequence != ticket.frameSequence) {
+            prior = null
+            return null
+        }
+        val cards = frame.playerCardsAtCapture?.takeIf {
+            it.captureEpoch == ticket.captureEpoch &&
+                ticket.capturedAtMs - it.capturedAtMs in 0L..1_400L &&
+                it.minimumSimilarity >= .78 && it.hole.size == 2 &&
+                (it.hole + it.community).distinct().size == it.hole.size + it.community.size
+        } ?: return null
+        val stage = when (cards.community.size) {
+            0 -> HandStage.PREFLOP
+            3 -> HandStage.FLOP
+            4 -> HandStage.TURN
+            5 -> HandStage.RIVER
+            else -> return null
+        }
+        val seconds = regions.fields.singleOrNull { it.role == RealFieldRole.TIMER }
+            ?.numericValue?.takeIf { it in 3L..120L } ?: return null
+        val pot = reading.potMinor?.takeIf { it >= 0L } ?: return null
+        val taps = controls.stable.mapNotNull { cue ->
+            VerifiedScreenProjection.project(cue, viewport, ticket.sourcePackage, ticket.windowGeneration)
+        }.associateBy { it.exactAction }.toMutableMap()
+        val check = taps[LiveAction.CHECK]
+        val call = taps[LiveAction.CALL]
+        if (!viewport.valid() || taps[LiveAction.FOLD] == null ||
+            (check == null) == (call == null)) return null
+        val cost = if (check != null) 0L else VirtualChipDisplayParser
+            .parseActionAmount(requireNotNull(call).recognizedLabel, LiveAction.CALL)
+            ?.takeIf { it > 0L } ?: return null
+        val stack = heroSeat?.let { reading.seatStacksMinor[it] }
+        if (cost > 0L && (stack == null || cost > stack)) return null
+        val sized = listOfNotNull(taps[LiveAction.BET], taps[LiveAction.RAISE]).singleOrNull()
+        val amount = if (sized != null && stack != null)
+            VirtualChipDisplayParser.parseActionAmount(sized.recognizedLabel, sized.exactAction)
+                ?.takeIf { it > 0L && it <= stack } else null
+        if (amount == null) {
+            taps.remove(LiveAction.BET)
+            taps.remove(LiveAction.RAISE)
+        }
+        val fingerprint = "${cards.hole}:${cards.community}:$pot:$cost:$amount:${taps.keys.sortedBy { it.name }}"
+        val evidence = Evidence(ticket, fingerprint, seconds)
+        prior = evidence
+        if (old == null || !old.ticket.sameWindow(ticket) || old.fingerprint != fingerprint ||
+            ticket.frameSequence <= old.ticket.frameSequence ||
+            ticket.capturedAtMs - old.ticket.capturedAtMs !in 100L..2_800L ||
+            seconds > old.seconds) return null
+        val table = "screen-${ticket.captureEpoch}-${ticket.windowGeneration}"
+        val hand = "$table-${cards.hole.joinToString("-")}"
+        if (currentFingerprint != null && currentFingerprint != fingerprint) serial++
+        currentFingerprint = fingerprint
+        val view = VerifiedLiveView(ticket.captureEpoch, ticket.frameSequence, ticket.capturedAtMs,
+            hand, fingerprint, true, true, true, true, taps.keys.toSet())
+        // One second accounts for integer countdown rounding before dispatch.
+        return AutonomousObservation(view, table, hand, "$table-$serial", ticket.sourcePackage,
+            ticket.windowGeneration, true, true, stage, (seconds - 1L) * 1_000L,
+            pot, cost, taps, selectedBetChips = amount, minVerifiedBetChips = amount,
+            maxVerifiedBetChips = amount, independentlyMatchedCards = VerifiedDecisionCards(cards.hole, cards.community),
+            screenDerived = true)
+    }
+
+    private fun OcrFrameTicket.sameWindow(other: OcrFrameTicket): Boolean =
+        sourcePackage == other.sourcePackage && captureEpoch == other.captureEpoch &&
+            windowGeneration == other.windowGeneration
+}
