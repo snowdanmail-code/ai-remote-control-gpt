@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
 import java.io.ByteArrayOutputStream
+import kotlin.math.abs
 
 /** OCR-only evidence for a 1win CASH GAMES lobby, not an authority for stakes. */
 data class OneWinCashLobbySnapshot(
