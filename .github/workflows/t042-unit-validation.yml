@@ -239,6 +239,16 @@ jobs:
             artifacts/Code106-device-*.png
             artifacts/Code106-upgrade-verification.json
             artifacts/AI-Remote-Control-GPT-Operator-Console-Code106.apk.sha256
+      - name: Save the validated APK for device testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: snowden-code106-android-test-apk
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            artifacts/AI-Remote-Control-GPT-Operator-Console-Code106.apk
+            artifacts/AI-Remote-Control-GPT-Operator-Console-Code106.apk.sha256
+            artifacts/Code106-upgrade-verification.json
       - name: Erase private signing key
         if: always()
         shell: bash
