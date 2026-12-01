@@ -65,7 +65,7 @@ object OneWinRecordedCashTableUi {
     private fun observedBetEditor(lines: List<PositionedOcrLine>): Triple<Long, NormalizedTextBox, WagerDisplayBasis>? {
         val controls = bottom(lines)
         fun has(word: String, from: Int, to: Int) = controls.any {
-            clean(it.text) == word && it.box.centerX() in from..to
+            clean(it.text).trimEnd('.') == word && it.box.centerX() in from..to
         }
         if (!has("мин", 30, 180) || !has("1/2", 150, 350) ||
             !has("банк", 320, 530) || !has("макс", 490, 690)) return null

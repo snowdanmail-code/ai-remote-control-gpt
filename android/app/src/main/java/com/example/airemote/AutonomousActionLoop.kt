@@ -238,6 +238,11 @@ class AutonomousActionLoop(
                 DeadlineResult.SAFE_TO_CONTINUE) {
             log(IncidentCode.DECISION_EXPIRED, IncidentSeverity.ERROR, view, decision?.action,
                 updatedNow, obs)
+            if (obs.screenDerived) {
+                current = AutonomousLoopResult(AutoLoopState.WAITING_FOR_PROOF,
+                    "Ответ устарел; ждём следующего подтверждённого хода")
+                return current
+            }
             return block("Ответ стратегии опоздал; время хода или кадр устарели", true)
         }
         if (decision == null) {

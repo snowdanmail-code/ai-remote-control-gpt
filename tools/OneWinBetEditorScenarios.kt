@@ -55,6 +55,41 @@ object OneWinBetEditorScenarios {
         val stable = fusion.observe(stableFrame(46, 4_700), 4_710)
         check(stable.hasCurrentMeasurements && stable.potMinor == 12L && stable.combined.isEmpty())
         check(!fusion.observe(stableFrame(46, 4_700), 4_720).hasCurrentMeasurements)
+        val source = ScreenPokerTurnSource()
+        val buttons = listOf(
+            ActionStripCue(HeroControlLane.FOLD, ExactActionCandidate.FOLD,
+                NormalizedTextBox(19, 942, 331, 990), "FOLD"),
+            ActionStripCue(HeroControlLane.CHECK_CALL, ExactActionCandidate.CHECK,
+                NormalizedTextBox(344, 942, 656, 990), "CHECK"))
+        fun capture(seq: Long, hand: String, board: List<String> = emptyList()): AutonomousObservation? {
+            val time = 6_000 + seq * 600
+            val game = "game.example"
+            val ticket = OcrFrameTicket(7, seq, time, game, 9)
+            val cards = StableCardReading(time, 7, seq, listOf("Ah", "Ks"), board, .99)
+            val frame = FrameInfo(ByteArray(0), seq, 1080, 2340, 75, 0, time, 7, game, 9, cards)
+            val visual = ConfirmedTurnDisplay(TurnDisplayState.READY,
+                emptySet(), time, 7, seq, false)
+            val strip = ActionStripReport(ActionStripStatus.STABLE_DIAGNOSTIC, "", seq, stable = buttons)
+            val regions = RegionObservationReport(RegionObservationStatus.OBSERVED, "", seq,
+                listOf(RegionTextObservation(RealFieldRole.TIMER, null, "12", 12)))
+            val pair = T048Reading(T048ReadingStatus.INCONCLUSIVE, seq, potMinor = 100,
+                freshPair = true)
+            return source.observe(ticket, time + 10, frame, visual, strip, regions, pair,
+                CaptureViewport(1080, 2340, 1080, 2340, 0, 0, 1080, 2340), 4, hand)
+        }
+        check(capture(50, "101") == null)
+        val first = requireNotNull(capture(51, "101"))
+        check(first.handId.endsWith("-101"))
+        source.settled()
+        val flop = listOf("2h", "3s", "4d")
+        check(capture(52, "101", flop) == null)
+        check(requireNotNull(capture(53, "101", flop)).turnId != first.turnId)
+        check(capture(54, "101") == null)
+        check(capture(55, "101") == null)
+        check(capture(56, "102") == null)
+        check(requireNotNull(capture(57, "102")).handId.endsWith("-102"))
+        check(capture(58, "101") == null)
+        check(capture(59, "101") == null)
         println("OneWinBetEditorScenarios passed")
     }
 }
