@@ -616,7 +616,11 @@ object OnDeviceOneWinPreSeatScanner {
                     val decision = OneWinMinimumBuyInPolicy.evaluate(
                         agreed, limits, minimumTapAttempted, selectedTable)
                     when (decision.step) {
-                        OneWinMinBuyInStep.PRESS_MIN, OneWinMinBuyInStep.PRESS_OK ->
+                        OneWinMinBuyInStep.PRESS_OK ->
+                            status = status.copy(description =
+                                "Автоподтверждение бай-ина заблокировано: " +
+                                    "площадка не подтвердила режим виртуальных фишек")
+                        OneWinMinBuyInStep.PRESS_MIN ->
                             dispatchMinimumBuyInDecision(context, now, ticket,
                                 originalFrameWidth, originalFrameHeight,
                                 agreed, decision)
