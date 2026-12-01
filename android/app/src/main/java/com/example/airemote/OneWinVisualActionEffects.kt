@@ -19,7 +19,8 @@ internal class OneWinVisualEffectObserver {
         val sentAtMs: Long,
         val frameSequence: Long,
         val seat: Int,
-        val contribution: Long,
+        val contribution: Long?,
+        val stack: Long?,
         val pot: Long,
         val expectedIncrease: Long?
     )
@@ -42,12 +43,13 @@ internal class OneWinVisualEffectObserver {
         if (heroSeat == null || reading == null || view.frameSequence != reading.frameSequence ||
             reading.status != T048ReadingStatus.OBSERVED) return
         val pot = reading.potMinor ?: return
-        val contribution = reading.seatContributionsMinor[heroSeat] ?: return
-        if (pot < 0 || contribution < 0 || sentAtMs < view.capturedAtMs) return
+        val contribution = reading.seatContributionsMinor[heroSeat]?.takeIf { it >= 0 }
+        val stack = reading.seatStacksMinor[heroSeat]?.takeIf { it >= 0 }
+        if (pot < 0 || (contribution == null && stack == null) || sentAtMs < view.capturedAtMs) return
         if (action in setOf(LiveAction.CALL, LiveAction.BET, LiveAction.RAISE) &&
             (amount == null || amount <= 0)) return
         before = Before(id, action, view.captureEpoch, tap.windowGeneration, tap.foregroundPackage,
-            sentAtMs, view.frameSequence, heroSeat, contribution, pot, amount)
+            sentAtMs, view.frameSequence, heroSeat, contribution, stack, pot, amount)
     }
 
     @Synchronized fun observe(
@@ -69,8 +71,18 @@ internal class OneWinVisualEffectObserver {
             reading.status != T048ReadingStatus.OBSERVED) return null
 
         val pot = reading.potMinor ?: return null
-        val contribution = reading.seatContributionsMinor[seed.seat] ?: return null
-        val delta = contribution - seed.contribution
+        val contribution = reading.seatContributionsMinor[seed.seat]?.takeIf { it >= 0 }
+        val stack = reading.seatStacksMinor[seed.seat]?.takeIf { it >= 0 }
+        val contributionDelta = if (contribution != null && seed.contribution != null)
+            contribution - seed.contribution else null
+        val stackDelta = if (stack != null && seed.stack != null) seed.stack - stack else null
+        // When the table hides an empty contribution, use the measured
+        // change in the player's stack. Missing text is never a zero.
+        if (contributionDelta != null && stackDelta != null && contributionDelta != stackDelta) {
+            previous = null
+            return null
+        }
+        val delta = stackDelta ?: contributionDelta ?: return null
         val potDelta = pot - seed.pot
         val badge = reading.actionBadges[seed.seat]
         val matches = when (seed.action) {

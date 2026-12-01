@@ -26,6 +26,23 @@ object OneWinVisualActionEffectScenarios {
         val wrong = observer()
         check(wrong.observe("other", ticket(21, 1_300), 1_350, after(21), turn(21, 1_300)) == null)
         check(wrong.observe("wager", ticket(22, 1_600), 1_650, after(22), turn(22, 1_600)) == null)
+        // The recorded first wager appears beside the player only after
+        // confirmation. Until then the contribution field is empty.
+        val firstBet = OneWinVisualEffectObserver()
+        firstBet.submit("wager", LiveAction.BET, view, tap, 1_100, 5,
+            before.copy(seatContributionsMinor = emptyMap(), seatStacksMinor = mapOf(5 to 250)), 8)
+        val postBet = after(30).copy(seatStacksMinor = mapOf(5 to 242))
+        check(firstBet.observe("wager", ticket(30, 1_400), 1_450, postBet, turn(30, 1_400)) == null)
+        val firstBetResult = firstBet.observe("wager", ticket(31, 1_800), 1_850,
+            postBet.copy(frameSequence = 31), turn(31, 1_800))
+        check(requireNotNull(firstBetResult).contributionChange == 8L)
+        val conflict = OneWinVisualEffectObserver()
+        conflict.submit("wager", LiveAction.BET, view, tap, 1_100, 5,
+            before.copy(seatStacksMinor = mapOf(5 to 250)), 8)
+        val shortDebit = postBet.copy(seatStacksMinor = mapOf(5 to 246))
+        check(conflict.observe("wager", ticket(30, 1_400), 1_450, shortDebit, turn(30, 1_400)) == null)
+        check(conflict.observe("wager", ticket(31, 1_800), 1_850,
+            shortDebit.copy(frameSequence = 31), turn(31, 1_800)) == null)
         println("OneWinVisualActionEffectScenarios passed")
     }
 }

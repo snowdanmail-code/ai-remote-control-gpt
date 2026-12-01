@@ -42,7 +42,8 @@ data class T048Reading(
     val seatContributionsMinor: Map<Int, Long> = emptyMap(),
     val seatCardBacks: Map<Int, Boolean> = emptyMap(),
     val actionBadges: Map<Int, SeatCueAction> = emptyMap(),
-    val combined: List<T048CombinedCue> = emptyList()
+    val combined: List<T048CombinedCue> = emptyList(),
+    val seatStacksMinor: Map<Int, Long> = emptyMap()
 ) {
     /**
      * The displayed pot often ALREADY equals the sum of chips by seats.
@@ -66,7 +67,7 @@ class T048SeatSignalFusion {
         fun result(s: T048ReadingStatus, cues: List<T048CombinedCue> = emptyList()) =
             T048Reading(s, current.ticket.frameSequence,
                 current.displayedPotMinor, current.contributionsMinor,
-                current.blueCardBacks, current.actions, cues)
+                current.blueCardBacks, current.actions, cues, current.stacksMinor)
         val t = current.ticket
         if (t.sourcePackage.isBlank() || t.captureEpoch < 0 ||
             t.windowGeneration < 0 || t.frameSequence <= 0 ||
