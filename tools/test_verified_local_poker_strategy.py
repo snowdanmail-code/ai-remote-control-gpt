@@ -44,9 +44,12 @@ class VerifiedLocalStrategySourceTests(unittest.TestCase):
 
     def test_gpt_auto_blocks_missing_source_without_starting_local_check(self):
         start = self.runtime.split('fun startIfAuthorized(', 1)[1].split('fun ', 1)[0]
-        no_source = start.split('if (identityBinding == null) {', 1)[1].split('}', 1)[0]
-        self.assertIn('AutoLoopState.BLOCKED_CONTEXT', no_source)
-        self.assertIn('return false', no_source)
+        self.assertIn('identityBinding == null &&', start)
+        self.assertIn('OnDeviceOneWinPreSeatScanner.verifiedSeatedIn', start)
+        self.assertIn('OnDeviceRealFrameRegions.configured()', start)
+        self.assertIn('!screen && (route == TrustedPlayerInputRoute.NONE || identityBinding == null)', start)
+        self.assertIn('AutoLoopState.BLOCKED_CONTEXT', start)
+        self.assertIn('return false', start)
         self.assertNotIn('LocalPlayerCheckPilot.start(', start)
 
     def test_missing_verified_observation_not_promoted(self):

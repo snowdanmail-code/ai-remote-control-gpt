@@ -193,47 +193,6 @@ object OnDeviceAutonomousRuntime {
         if (controller === loop) publishLoopResult(terminal, nowMs)
     }
 
-    @Synchronized internal fun acceptScreenTurn(context: Context, frame: FrameInfo, ticket: OcrFrameTicket) {
-        val origin = FrameStore.windowOrigin ?: return
-        val foreground = LiveForegroundProbe.snapshot() ?: return
-        val now = SystemClock.elapsedRealtime()
-        if (CaptureObservationMode.isSpectator() || OperatorStopStore.isStopped(context) ||
-            !LiveGamePermissionGate.permitted() || !FrameStore.isCapturing || FrameStore.latest !== frame ||
-            LiveGamePermissionGate.packageName() != ticket.sourcePackage ||
-            foreground.packageName != ticket.sourcePackage ||
-            foreground.windowGeneration != ticket.windowGeneration ||
-            now - foreground.atMs !in 0L..LiveTapSafety.MAX_FOREGROUND_AGE_MS ||
-            !OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(origin) ||
-            origin.observedPackage != ticket.sourcePackage ||
-            origin.windowGeneration != ticket.windowGeneration ||
-            origin.captureEpoch != ticket.captureEpoch) return
-        if (controller == null &&
-            OnDeviceCashLobbySelection.consumeScreenAutoContinuation(origin)) startIfAuthorized(context)
-        if (!screenArmed) return
-        val loop = controller ?: return
-        if (loop.status().state in setOf(AutoLoopState.WAITING_FOR_RESULT,
-                AutoLoopState.BLOCKED_UNCERTAIN, AutoLoopState.BLOCKED_CONTEXT)) return
-        if (OnDeviceOpponentProfileSweep.status().phase !in setOf(OpponentProfileSweepPhase.OFF,
-                OpponentProfileSweepPhase.COMPLETE, OpponentProfileSweepPhase.BLOCKED,
-                OpponentProfileSweepPhase.WAITING_TABLE)) return
-        val metrics = context.resources.displayMetrics
-        val viewport = CaptureViewport(frame.width, frame.height, metrics.widthPixels,
-            metrics.heightPixels, 0, 0, metrics.widthPixels, metrics.heightPixels)
-        val obs = screenSource.observe(ticket, now, frame, FrameStore.confirmedTurnVisual,
-            FrameStore.lastActionStrip, FrameStore.lastRealFrameRegions, FrameStore.lastSeatRound,
-            viewport, OneWinPortraitHeroSeat.inferBottomSeat(OnDeviceRealFrameRegions.activeProfile())) ?: return
-        if (FrameStore.latest !== frame || !OnDeviceVerifiedDispatchAdmission.gate.admitScreenTurn(
-                obs, now, OperatorStopStore.isStopped(context))) return
-        val result = loop.onVerifiedObservation(obs, now,
-            operatorStopped = OperatorStopStore.isStopped(context), captureActive = FrameStore.isCapturing,
-            externalAutomationAllowed = LiveGamePermissionGate.permitted())
-        if (controller !== loop) return
-        if (result.state == AutoLoopState.WAITING_FOR_RESULT) pendingTurnObservation = obs
-        publishLoopResult(result, now)
-        if (result.state == AutoLoopState.WAITING_FOR_DECISION)
-            OnDeviceVerifiedGptTurnRequests.schedule(context, obs, frame.playerCardsAtCapture)
-    }
-
     /** Called only by an independently authenticated, frame-bound game state producer. */
     @Synchronized fun acceptVerifiedObservation(context: Context, obs: AutonomousObservation?,
                                                 sourceProof: ExternalTurnAttestation? = null): AutonomousLoopResult {
@@ -340,6 +299,50 @@ object OnDeviceAutonomousRuntime {
             publishLoopResult(result, now)
         }
         return lastStatus
+    }
+
+    @Synchronized internal fun acceptScreenTurn(
+        context: Context, frame: FrameInfo, ticket: OcrFrameTicket, handNumber: String?
+    ) {
+        val origin = FrameStore.windowOrigin ?: return
+        val foreground = LiveForegroundProbe.snapshot() ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (CaptureObservationMode.isSpectator() || OperatorStopStore.isStopped(context) ||
+            !LiveGamePermissionGate.permitted() || !FrameStore.isCapturing || FrameStore.latest !== frame ||
+            LiveGamePermissionGate.packageName() != ticket.sourcePackage ||
+            foreground.packageName != ticket.sourcePackage ||
+            foreground.windowGeneration != ticket.windowGeneration ||
+            now - foreground.atMs !in 0L..LiveTapSafety.MAX_FOREGROUND_AGE_MS ||
+            !OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(origin) ||
+            origin.observedPackage != ticket.sourcePackage ||
+            origin.windowGeneration != ticket.windowGeneration ||
+            origin.captureEpoch != ticket.captureEpoch) return
+        if (controller == null &&
+            OnDeviceCashLobbySelection.consumeScreenAutoContinuation(origin)) startIfAuthorized(context)
+        if (!screenArmed) return
+        val loop = controller ?: return
+        if (loop.status().state in setOf(AutoLoopState.WAITING_FOR_RESULT,
+                AutoLoopState.BLOCKED_UNCERTAIN, AutoLoopState.BLOCKED_CONTEXT)) return
+        if (OnDeviceOpponentProfileSweep.status().phase !in setOf(OpponentProfileSweepPhase.OFF,
+                OpponentProfileSweepPhase.COMPLETE, OpponentProfileSweepPhase.BLOCKED,
+                OpponentProfileSweepPhase.WAITING_TABLE)) return
+        val metrics = context.resources.displayMetrics
+        val viewport = CaptureViewport(frame.width, frame.height, metrics.widthPixels,
+            metrics.heightPixels, 0, 0, metrics.widthPixels, metrics.heightPixels)
+        val obs = screenSource.observe(ticket, now, frame, FrameStore.confirmedTurnVisual,
+            FrameStore.lastActionStrip, FrameStore.lastRealFrameRegions, FrameStore.lastSeatRound,
+            viewport, OneWinPortraitHeroSeat.inferBottomSeat(OnDeviceRealFrameRegions.activeProfile()),
+            handNumber) ?: return
+        if (FrameStore.latest !== frame || !OnDeviceVerifiedDispatchAdmission.gate.admitScreenTurn(
+                obs, now, OperatorStopStore.isStopped(context))) return
+        val result = loop.onVerifiedObservation(obs, now,
+            operatorStopped = OperatorStopStore.isStopped(context), captureActive = FrameStore.isCapturing,
+            externalAutomationAllowed = LiveGamePermissionGate.permitted())
+        if (controller !== loop) return
+        if (result.state == AutoLoopState.WAITING_FOR_RESULT) pendingTurnObservation = obs
+        publishLoopResult(result, now)
+        if (result.state == AutoLoopState.WAITING_FOR_DECISION)
+            OnDeviceVerifiedGptTurnRequests.schedule(context, obs, frame.playerCardsAtCapture)
     }
 
     /** A visual result can settle an already authenticated and dispatched turn only. */

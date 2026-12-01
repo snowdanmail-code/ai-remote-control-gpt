@@ -48,6 +48,12 @@ object OnDeviceAutomaticOcr {
             OnDeviceTextRecognition.inspectStructured(frame.jpeg.copyOf()) { response ->
                 try {
                     val finishedAt = SystemClock.elapsedRealtime()
+                    val lines = response.getOrNull()?.lines.orEmpty()
+                    val handNumber = RecordedPokerScreenLayout.handId(lines)
+                    val fallbackProfile = if (!OnDeviceRealFrameRegions.configured() &&
+                        LiveGamePermissionGate.permitted() &&
+                        OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(expectedOrigin))
+                        RecordedPokerScreenLayout.calibrated(frame, ticket, lines) else null
                     // All mutations and final provenance checks serialize with STOP.
                     val published = FrameStore.commitOcrIfCurrent(ticket, finishedAt, {
                         !OperatorStopStore.isStopped(app) && rootStillMatches() &&
@@ -79,7 +85,8 @@ object OnDeviceAutomaticOcr {
                             val result = assembler.inspect(ticket, interpretation,
                                 stageHint, FrameStore.confirmedTurnVisual, finishedAt)
                             FrameStore.lastAutomaticOcr = result
-                            // Read-only, uncalibrated by default. Never authorizes an action.
+                            if (fallbackProfile != null && !OnDeviceRealFrameRegions.configured())
+                                OnDeviceRealFrameRegions.configure(fallbackProfile)
                             FrameStore.lastRealFrameRegions = OnDeviceRealFrameRegions.inspect(
                                 ticket, frame.width, frame.height, finishedAt,
                                 snapshot.lines, OperatorStopStore.isStopped(app))
@@ -130,7 +137,7 @@ object OnDeviceAutomaticOcr {
                         }
                         if (fusedPublished) {
                             OnDeviceAuthorizedPlayerCycle.offerCapture(app, frame, ticket)
-                            OnDeviceAutonomousRuntime.acceptScreenTurn(app, frame, ticket)
+                            OnDeviceAutonomousRuntime.acceptScreenTurn(app, frame, ticket, handNumber)
                         }
                         if (fusedPublished && fused != null && !OperatorStopStore.isStopped(app)) {
                             OnDeviceOneWinVisualEffects.observer.observe(

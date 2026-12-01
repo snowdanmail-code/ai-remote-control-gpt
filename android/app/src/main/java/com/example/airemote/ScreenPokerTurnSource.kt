@@ -33,7 +33,7 @@ internal class ScreenPokerTurnSource {
     fun observe(
         ticket: OcrFrameTicket, now: Long, frame: FrameInfo, display: ConfirmedTurnDisplay?,
         controls: ActionStripReport?, regions: RegionObservationReport?, reading: T048Reading?,
-        viewport: CaptureViewport, heroSeat: Int?
+        viewport: CaptureViewport, heroSeat: Int?, recordedHandId: String?
     ): AutonomousObservation? {
         val old = prior
         prior = null
@@ -111,16 +111,17 @@ internal class ScreenPokerTurnSource {
             taps.remove(LiveAction.RAISE)
         }
         val fingerprint = "${cards.hole}:${cards.community}:$pot:$cost:$amount:${taps.keys.sortedBy { it.name }}"
-        val evidence = Evidence(ticket, fingerprint, seconds)
+        val handNumber = recordedHandId ?: return null
+        val evidence = Evidence(ticket, "$handNumber:$fingerprint", seconds)
         prior = evidence
-        if (old == null || !old.ticket.sameWindow(ticket) || old.fingerprint != fingerprint ||
+        if (old == null || !old.ticket.sameWindow(ticket) || old.fingerprint != evidence.fingerprint ||
             ticket.frameSequence <= old.ticket.frameSequence ||
             ticket.capturedAtMs - old.ticket.capturedAtMs !in 100L..2_800L ||
             seconds > old.seconds) return null
         val table = "screen-${ticket.captureEpoch}-${ticket.windowGeneration}"
-        val hand = "$table-${cards.hole.joinToString("-")}"
-        if (currentFingerprint != null && currentFingerprint != fingerprint) serial++
-        currentFingerprint = fingerprint
+        val hand = "$table-$handNumber"
+        if (currentFingerprint != null && currentFingerprint != evidence.fingerprint) serial++
+        currentFingerprint = evidence.fingerprint
         val view = VerifiedLiveView(ticket.captureEpoch, ticket.frameSequence, ticket.capturedAtMs,
             hand, fingerprint, true, true, true, true, taps.keys.toSet())
         // One second accounts for integer countdown rounding before dispatch.
