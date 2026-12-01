@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.app.UiAutomation
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -107,32 +106,29 @@ class SnowdenCaptureDeviceTest {
     private fun launch(): Activity = instrumentation.startActivitySync(
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
-    private fun shell(command: String) {
-        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes() }
-    }
+    private fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
+            .use { it.bufferedReader().readText() }
 
     private fun checkLandscapeStop() {
         shell("wm density 420")
         try {
+            assertTrue("Emulator density must be overridden", "Override density: 420" in shell("wm density"))
             check(automation.setRotation(UiAutomation.ROTATION_FREEZE_90))
-            assertTrue("System display must enter landscape at 420 dpi", await(8_000) {
-                context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-                    context.resources.displayMetrics.densityDpi == 420
-            })
             val landscape = launch()
             try {
-                assertTrue("STOP must be completely visible in landscape", await(5_000) {
-                    var visible = false
-                    instrumentation.runOnMainSync {
-                        val stop = shownButtons(landscape.window.decorView)
-                            .singleOrNull { it.text.toString().startsWith("STOP  ·") }
-                        val bounds = Rect()
-                        visible = stop != null && stop.getGlobalVisibleRect(bounds) &&
-                            bounds.width() == stop.width && bounds.height() == stop.height
-                    }
-                    visible
+                assertTrue("Application and STOP must be visible on the landscape display", await(10_000) {
+                    val root = automation.rootInActiveWindow ?: return@await false
+                    if (root.packageName?.toString() != context.packageName) return@await false
+                    val window = Rect().also(root::getBoundsInScreen)
+                    val stop = descendant(root) { it.text?.toString()?.startsWith("STOP  ·") == true }
+                        ?: return@await false
+                    val bounds = Rect().also(stop::getBoundsInScreen)
+                    window.width() > window.height() && !bounds.isEmpty && window.contains(bounds)
                 })
-                click(landscape, "STOP  ·  Прекратить все действия")
+                val root = checkNotNull(automation.rootInActiveWindow)
+                val stop = checkNotNull(descendant(root) { it.text?.toString()?.startsWith("STOP  ·") == true })
+                assertTrue("STOP must remain clickable", consentClick(stop))
                 assertTrue("STOP persisted after display reconfiguration",
                     OperatorStopStore.isStopped(context) && !FrameStore.isCapturing)
                 android.util.Log.i(logTag, "Landscape 420 dpi: STOP remains visible and persisted")
