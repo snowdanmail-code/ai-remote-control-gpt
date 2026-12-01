@@ -30,6 +30,12 @@ internal class SnowdenCoreView(context: Context) : View(context) {
             invalidate()
         }
 
+    var motionEnabled = true
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val panel = RectF(0f, 0f, 360f, 235f)
     private val ring = RectF()
@@ -88,8 +94,9 @@ internal class SnowdenCoreView(context: Context) : View(context) {
         paint.strokeWidth = 2.5f
         paint.strokeCap = Paint.Cap.ROUND
         paint.color = state.color
-        val running = state == State.WORKING
-        val angle = if (running) (SystemClock.uptimeMillis() % 4000L) * 0.09f else 35f
+        val running = motionEnabled && (state == State.WORKING || state == State.READY) && android.animation.ValueAnimator.areAnimatorsEnabled()
+        val angle = if (running) if (state == State.WORKING) (SystemClock.uptimeMillis() % 4000L) * 0.09f
+            else (SystemClock.uptimeMillis() % 14000L) * (360f / 14000f) else 35f
         canvas.drawArc(ring, angle, 52f, false, paint)
         canvas.drawArc(ring, angle + 180f, 52f, false, paint)
         canvas.drawPath(mark, paint)

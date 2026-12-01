@@ -87,6 +87,18 @@ internal class SnowdenDiagnosticSuite(
                 }
             }
         },
+        Step("decision_contract", "Формат ответа ChatGPT") { done ->
+            if (!ChatGptCloudBridge.planUsageAuthorized(context)) {
+                done(Outcome("ACTION_REQUIRED", "Нет разрешения на запросы модели."))
+            } else if (entries.length() == 0 ||
+                entries.getJSONObject(entries.length() - 1).optString("status") != "PASS") {
+                done(Outcome("SKIPPED", "Подключение модели не подтверждено."))
+            } else {
+                ChatGptCloudBridge.testDecisionContract(context) { report ->
+                    done(Outcome(if ("Допустимая рекомендация" in report) "PASS" else "FAIL", report))
+                }
+            }
+        },
         Step("stop", "Аварийная остановка") { done ->
             val stopped = OperatorStopStore.isStopped(context) && !FrameStore.isCapturing
             done(Outcome(if (stopped) "PASS" else "FAIL", "Проверено состояние STOP и службы захвата."))

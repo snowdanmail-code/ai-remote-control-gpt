@@ -116,22 +116,23 @@ class Code104LabDeviceTest {
             captureScreen("home")
             navigate(activity, "Настройки")
             captureScreen("settings")
-            val categories = listOf("Сессия и защита", "ChatGPT", "Захват и OCR",
-                "Стол и лимиты", "Память и распознавание", "Отчёты")
+            val categories = listOf("ChatGPT", "Захват и распознавание", "Память и данные",
+                "Система и безопасность", "Внешний вид")
             val settings = buttonLabels(activity)
-            assertTrue("Settings must show exactly six collapsed categories: $settings",
+            assertTrue("Settings must show exactly five collapsed categories: $settings",
                 categories.all { name -> settings.count { it == "$name  ▾" } == 1 } &&
-                    settings.size == 10)
-            navigate(activity, "Сессия и защита  ▾")
-            assertTrue(buttonLabels(activity).contains("Сессия и защита  ▴"))
+                    settings.size == 9)
+            navigate(activity, "Система и безопасность  ▾")
+            assertTrue(buttonLabels(activity).contains("Система и безопасность  ▴"))
             navigate(activity, "ChatGPT  ▾")
             val expanded = buttonLabels(activity)
             assertTrue("Only one section may be expanded: $expanded",
                 expanded.count { it.endsWith("▴") } == 1 &&
                     expanded.contains("ChatGPT  ▴") &&
-                    expanded.contains("Сессия и защита  ▾"))
+                    expanded.contains("Система и безопасность  ▾"))
             navigate(activity, "Журнал")
             captureScreen("journal")
+            assertTrue(buttonLabels(activity).count { it == "Экспорт отчёта (JSON)" } == 1)
             val oldOverlay = OnDeviceOperatorLiveTrace.overlayEnabled(context)
             val overlayLabel = if (oldOverlay) "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
                 else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
@@ -146,8 +147,19 @@ class Code104LabDeviceTest {
             try {
                 navigate(activity, "Начать учебную сессию")
                 val training = checkNotNull(trainingMonitor.waitForActivityWithTimeout(5_000L))
-                try { captureScreen("training") }
-                finally { instrumentation.runOnMainSync { training.finish() } }
+                try {
+                    captureScreen("training")
+                    val before = context.getSharedPreferences("snowden_training", Context.MODE_PRIVATE)
+                        .getLong("hands", 0)
+                    assertTrue("No account should be authorized on a clean emulator",
+                        !ChatGptCloudBridge.planUsageAuthorized(context))
+                    navigate(training, "Раздать и запросить ходы ChatGPT")
+                    assertTrue("Training must explain a blocked model request",
+                        await(5_000L) { visibleText(training).contains("Подключите ChatGPT") })
+                    assertTrue("A blocked model request must leave completed hands intact",
+                        context.getSharedPreferences("snowden_training", Context.MODE_PRIVATE)
+                            .getLong("hands", 0) == before)
+                } finally { instrumentation.runOnMainSync { training.finish() } }
             } finally {
                 instrumentation.removeMonitor(trainingMonitor)
             }

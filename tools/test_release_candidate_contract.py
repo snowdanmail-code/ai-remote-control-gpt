@@ -18,7 +18,7 @@ class MinimalUiAndReleaseTest(unittest.TestCase):
         self.assertEqual(s.count('button("НАЧАТЬ ЗАХВАТ ЭКРАНА")'), 1)
         self.assertIn('СТОП — ПРЕКРАТИТЬ ВСЕ ДЕЙСТВИЯ', s)
         self.assertIn('val pages = listOf(dashboard, journal, settings)', s)
-        self.assertIn('it.text = "Запустить диагностику"', s)
+        self.assertIn('diagnostics.text = "Запустить диагностику"', s)
 
     def test_advanced_is_actually_collapsed(self):
         s = MAIN.read_text()

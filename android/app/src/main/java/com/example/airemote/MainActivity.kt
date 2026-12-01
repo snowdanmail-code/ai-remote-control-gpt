@@ -23,7 +23,7 @@ class MainActivity : Activity() {
     private val ocrConsensus = OcrDiagnosticConsensus()
     private val identityGuard = TableHandIdentityGuard()
     private val notificationRequest = 502
-    private val incidentExportRequest = 503
+    private val diagnosticsExportRequest = 508
     private val layoutImportRequest = 504
     private val spectatorExportRequest = 505
     private val engineeringExportRequest = 506
@@ -50,12 +50,22 @@ class MainActivity : Activity() {
                 preview.setImageDrawable(null)
             if (::operatorLiveText.isInitialized && operatorLiveText.isShown) {
                 val live = OnDeviceOperatorLiveTrace.snapshot(this@MainActivity, 8)
-                val message = live.overview + "\n\nПОСЛЕДНИЕ СОБЫТИЯ (новые сверху)\n" +
-                    live.recent.joinToString("\n")
+                if (operatorOverview.text != live.overview) operatorOverview.text = live.overview
+                val message = live.recent.joinToString("\n\n")
+                    .ifBlank { "События ещё не записаны." }
                 if (operatorLiveText.text.toString() != message)
                     operatorLiveText.text = message
             }
             if (::snowdenCore.isInitialized && snowdenCore.isShown) {
+                val stopped = OperatorStopStore.isStopped(this@MainActivity)
+                val modelReady = cloudStatus.text.contains("облачный ИИ разрешён")
+                val ready = when {
+                    FrameStore.isCapturing -> "Захват активен"
+                    !stopped -> "Сессия разрешена · захват выключен"
+                    modelReady -> "Можно начать учебную сессию"
+                    else -> "Для учебной сессии подключите ChatGPT"
+                }
+                if (readiness.text != ready) readiness.text = ready
                 snowdenCore.state = when {
                     OperatorStopStore.isStopped(this@MainActivity) -> SnowdenCoreView.State.STOPPED
                     ChatGptCloudBridge.isBusy() -> SnowdenCoreView.State.WORKING
@@ -70,6 +80,10 @@ class MainActivity : Activity() {
     }
     private lateinit var status: TextView
     private lateinit var operatorLiveText: TextView
+    private lateinit var operatorOverview: TextView
+    private lateinit var readiness: TextView
+    private lateinit var journalStatistics: TextView
+    private lateinit var journalChart: SnowdenTrainingChart
     private lateinit var result: TextView
     private lateinit var preview: ImageView
     private lateinit var qualitySpinner: Spinner
@@ -143,16 +157,12 @@ class MainActivity : Activity() {
         }
         fun button(text: String, action: () -> Unit) {
             val control = Button(this).apply { this.text = text; setOnClickListener { action() } }
-            if (text in setOf("ВОЙТИ ЧЕРЕЗ CHATGPT", "ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ",
-                "ТЕСТ РЕШЕНИЯ CHATGPT НА УЧЕБНОЙ РАЗДАЧЕ")) cloudControls.add(control)
+            if (text == "ВОЙТИ ЧЕРЕЗ CHATGPT") cloudControls.add(control)
             advanced.addView(control)
         }
         advanced.addView(arm, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         label("AI Remote Control v${packageManager.getPackageInfo(packageName, 0).versionName} — Android + ChatGPT")
-        label("Захват и OCR локально. Windows-сервер и его настройки удалены. " +
-            "Основная стратегия — ChatGPT; без подтверждённого ответа автоматический ход запрещён. Подключение ChatGPT проверяется через защищённую вкладку OpenAI. " +
-            "Исполнитель Android-касаний доступен после разрешения оператора, проверки игрового состояния и кнопок.")
         label("ОБЛАЧНЫЙ ИИ / CHATGPT")
         label("Вход на официальном сайте OpenAI во вкладке приложения: пароль и 2FA не передаются приложению. " +
             "Разрешение ChatGPT на работу модели запрашивается отдельно. " +
@@ -168,24 +178,6 @@ class MainActivity : Activity() {
                 cloudStatus.text = message
             }
         }
-        button("ПРОВЕРИТЬ СЕТЬ OPENAI (БЕЗ ВХОДА)") {
-            cloudStatus.text = "Проверяю DNS и HTTPS из приложения…"
-            ChatGptCloudBridge.diagnoseOpenAiNetwork { message ->
-                runOnUiThread { cloudStatus.text = message }
-            }
-        }
-        button("ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ") {
-            cloudStatus.text = "Проверяю модель и выполняю тестовый запрос…"
-            ChatGptCloudBridge.testInference(this@MainActivity) { message ->
-                runOnUiThread { cloudStatus.text = message }
-            }
-        }
-        button("ТЕСТ РЕШЕНИЯ CHATGPT НА УЧЕБНОЙ РАЗДАЧЕ") {
-            cloudStatus.text = "Отправляю учебную раздачу в ChatGPT…"
-            ChatGptCloudBridge.testDecisionContract(this@MainActivity) { message ->
-                runOnUiThread { cloudStatus.text = message }
-            }
-        }
         button("ВЫЙТИ ИЗ CHATGPT") {
             cloudStatus.text = "Отзываю сеанс…"
             ChatGptCloudBridge.signOut(this@MainActivity) { message ->
@@ -195,12 +187,6 @@ class MainActivity : Activity() {
         label("Облачный ИИ подключается для испытаний и рекомендаций. " +
             "Реальные касания в 1win не разрешаются результатом тестового запроса.")
         status = TextView(this).apply { textSize = 16f; text = "Захват выключен"; content.addView(this) }
-        content.addView(TextView(this).apply {
-            text = "ЖИВОЙ ЖУРНАЛ ИИ · обновляется каждые 0,4 сек"
-            textSize = 15f
-            setTextColor(Color.rgb(33, 91, 145))
-            setPadding(0, 10, 0, 2)
-        })
         content.addView(Button(this).apply {
             text = if (OnDeviceOperatorLiveTrace.overlayEnabled(this@MainActivity))
                 "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
@@ -220,13 +206,6 @@ class MainActivity : Activity() {
                     .putExtra("EXTENDED_DIAGNOSTICS", true))
             }
         })
-        content.addView(TextView(this).apply {
-            text = "Тест сначала проверяет реальный контракт JSON-решения, " +
-                "затем один системный жест Android и подтверждение своей тестовой кнопки. " +
-                "Для запуска должны быть включены STOP и служба Accessibility, " +
-                "а захват экрана остановлен."
-            textSize = 13f
-        })
         operatorLiveText = TextView(this).apply {
             textSize = 12f
             typeface = android.graphics.Typeface.MONOSPACE
@@ -235,7 +214,6 @@ class MainActivity : Activity() {
             text = "Ожидание событий. События и причины блокировок появятся здесь."
             content.addView(this)
         }
-        handStateText = TextView(this).apply { textSize = 15f; advanced.addView(this) }
         label("Режим по умолчанию — ИГРОК. Наблюдатель считывает только общие " +
             "карты и никогда не включает автоматические игровые касания.")
         button("ВЫБРАТЬ РЕЖИМ НАБЛЮДАТЕЛЯ (БЕЗ КАСАНИЙ)") {
@@ -244,6 +222,7 @@ class MainActivity : Activity() {
         button("ВЕРНУТЬ РЕЖИМ ИГРОКА (БЕЗ ИЗМЕНЕНИЯ СТРАТЕГИИ)") {
             selectCaptureRole(CaptureRole.PLAYER)
         }
+        handStateText = TextView(this).apply { textSize = 15f; advanced.addView(this) }
         refreshHandState()
         label("Фоновое OCR обрабатывает кадры захвата локально. Данные диагностики не подтверждают стол/раздачу и не разрешают касаний.")
         label("Калибровка: только из вручную размеченного кадра оригинального приложения. " +
@@ -636,16 +615,6 @@ class MainActivity : Activity() {
                     "Последняя историческая диагностика, НЕ разрешение на действия: " +
                     OnDeviceAutonomousRuntime.diagnostic()
         }
-        button("ИИ-ИГРОК — ДИАГНОСТИКА ГОТОВНОСТИ") {
-            if (CaptureObservationMode.isSpectator()) {
-                status.text = "Выбран наблюдатель. Для проверки игрока переключите режим " +
-                    "только после STOP и остановки захвата."
-            } else {
-                refreshHandState()
-                status.text = PlayerEngineeringReport.brief(this@MainActivity) +
-                    "\n" + PlayerVisionJournal.summary(this@MainActivity)
-            }
-        }
         button("ИИ-ИГРОК — ПОКАЗАТЬ ГОТОВУЮ КОМБИНАЦИЮ") {
             val now = SystemClock.elapsedRealtime()
             val previewCards = FrameStore.cardConsensus.current(now)
@@ -747,19 +716,6 @@ class MainActivity : Activity() {
                 OnDeviceAutonomousRuntime.status().explanation + " STOP доступен всегда."
             } else "AUTO заблокирован: ${OnDeviceAutonomousRuntime.readiness(this@MainActivity)}"
         }
-        label("Диагностика ошибок: локальный журнал не содержит скриншотов, OCR-текст, имена игроков или ключи API.")
-        button("ПОКАЗАТЬ СОСТОЯНИЕ ЖУРНАЛА") {
-            status.text = OnDeviceIncidentRecorder.shortStatus()
-        }
-        button("ЭКСПОРТ ОТЧЁТА ОБ ОШИБКАХ (ВРУЧНУЮ)") {
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_TITLE, "incident-report-v2.14.41.json")
-            }
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, incidentExportRequest)
-        }
         button("НАСТРОИТЬ СЛУЖБУ STOP И УПРАВЛЕНИЯ") {
             startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
@@ -805,22 +761,25 @@ class MainActivity : Activity() {
         root: LinearLayout, stop: Button, caption: TextView, content: LinearLayout,
         advanced: LinearLayout
     ) {
-        val ink = Color.rgb(228, 237, 248)
-        val muted = Color.rgb(158, 178, 199)
-        val surface = Color.rgb(23, 35, 51)
-        val accent = Color.rgb(37, 100, 157)
-        val background = Color.rgb(10, 17, 27)
+        val ink = 0xffeef6ff.toInt()
+        val muted = 0xffa7b8cd.toInt()
+        val surface = 0xff142337.toInt()
+        val accent = 0xff83f1d3.toInt()
+        val background = 0xff080f1b.toInt()
+        val border = 0xff283e54.toInt()
+        val appearance = getSharedPreferences("snowden_appearance", MODE_PRIVATE)
         fun dp(n: Int) = (n * resources.displayMetrics.density + 0.5f).toInt()
         fun shape(color: Int, radius: Int = 12) = android.graphics.drawable.GradientDrawable().apply {
             setColor(color)
             cornerRadius = dp(radius).toFloat()
+            if (color == surface) setStroke(dp(1), border)
         }
         fun styleButton(b: Button, color: Int = surface) {
             b.isAllCaps = false
             b.textSize = 14f
             b.setTextColor(android.content.res.ColorStateList(
                 arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-                intArrayOf(muted, ink)))
+                intArrayOf(muted, if (color == accent) background else ink)))
             b.backgroundTintList = null
             b.background = android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(0x33FFFFFF), shape(color), shape(Color.WHITE))
@@ -859,16 +818,40 @@ class MainActivity : Activity() {
                 android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                     android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
         }
-        content.setPadding(dp(12), dp(12), dp(12), dp(22))
+        content.setPadding(dp(10), dp(12), dp(10), dp(22))
+        (content.parent as? ScrollView)?.isVerticalScrollBarEnabled = false
+        fun heading(text: String, size: Float = 24f) = TextView(this).apply {
+            this.text = text
+            textSize = size
+            typeface = android.graphics.Typeface.create("sans-serif-medium", 0)
+            setTextColor(ink)
+            setPadding(dp(2), dp(10), dp(2), dp(8))
+            isAccessibilityHeading = true
+        }
+        fun card(text: String = "") = TextView(this).apply {
+            this.text = text
+            textSize = 14f
+            background = shape(surface, 16)
+            setTextColor(muted)
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(dp(15), dp(12), dp(15), dp(12))
+        }
+        fun icon(button: Button, kind: SnowdenConsoleIcon.Kind, color: Int) {
+            val drawable = SnowdenConsoleIcon(kind, color).apply {
+                setBounds(0, 0, dp(19), dp(19))
+            }
+            button.setCompoundDrawablesRelative(drawable, null, null, null)
+            button.compoundDrawablePadding = dp(11)
+        }
         styleTree(root)
-        caption.text = "SNOWDEN AI  /  CONTROL SYSTEM\n" + caption.text
         caption.setTextColor(muted)
-        caption.textSize = 13f
-        caption.setPadding(dp(8), dp(6), dp(8), dp(8))
+        caption.textSize = 11f
+        caption.setPadding(dp(8), dp(5), dp(8), dp(5))
         styleButton(stop, Color.rgb(166, 37, 48))
         stop.text = "STOP  ·  Прекратить все действия"
         stop.textSize = 16f
         stop.setBackgroundResource(R.drawable.snowden_stop)
+        icon(stop, SnowdenConsoleIcon.Kind.STOP, Color.WHITE)
         cloudStatus.background = shape(surface)
         cloudStatus.setPadding(dp(14), dp(14), dp(14), dp(14))
         operatorLiveText.background = shape(surface)
@@ -878,19 +861,25 @@ class MainActivity : Activity() {
         // recreating any input or altering its state / callback.
         val markers = linkedMapOf(
             "ОБЛАЧНЫЙ ИИ / CHATGPT" to "ChatGPT",
-            "Режим по умолчанию" to "Захват и OCR",
-            "1WIN — КЭШ-ИГРЫ:" to "Стол и лимиты",
-            "ТЗ №044" to "Стол и лимиты",
-            "1WIN — ВЫХОД," to "Стол и лимиты",
-            "ТЗ №045" to "Память и распознавание",
-            "ИИ-ИГРОК — ДИАГНОСТИКА ГОТОВНОСТИ" to "Отчёты",
-            "AUTO: режим" to "Сессия и защита",
-            "Диагностика ошибок:" to "Отчёты",
-            "НАСТРОИТЬ СЛУЖБУ STOP" to "Сессия и защита",
-            "НАЧАТЬ ЗАХВАТ ЭКРАНА" to "Захват и OCR"
+            "Режим по умолчанию" to "Захват и распознавание",
+            "1WIN — КЭШ-ИГРЫ:" to "Система и безопасность",
+            "ТЗ №044" to "Система и безопасность",
+            "1WIN — ВЫХОД," to "Система и безопасность",
+            "ТЗ №045" to "Память и данные",
+            "ИИ-ИГРОК — ПОКАЗАТЬ ГОТОВУЮ КОМБИНАЦИЮ" to "Память и данные",
+            "AUTO: режим" to "Система и безопасность",
+            "НАСТРОИТЬ СЛУЖБУ STOP" to "Система и безопасность",
+            "НАЧАТЬ ЗАХВАТ ЭКРАНА" to "Захват и распознавание"
         )
         val original = (0 until advanced.childCount).map { advanced.getChildAt(it) }
         advanced.removeAllViews()
+        val sectionIcons = linkedMapOf(
+            "ChatGPT" to SnowdenConsoleIcon.Kind.MODEL,
+            "Захват и распознавание" to SnowdenConsoleIcon.Kind.CAPTURE,
+            "Память и данные" to SnowdenConsoleIcon.Kind.MEMORY,
+            "Система и безопасность" to SnowdenConsoleIcon.Kind.SHIELD,
+            "Внешний вид" to SnowdenConsoleIcon.Kind.APPEARANCE
+        )
         val sectionBodies = linkedMapOf<String, LinearLayout>()
         val sectionHeaders = linkedMapOf<String, Button>()
         fun section(name: String): LinearLayout {
@@ -904,6 +893,7 @@ class MainActivity : Activity() {
             val header = Button(this).apply { text = "$name  ▾" }
             advanced.addView(header, LinearLayout.LayoutParams(-1, -2))
             styleButton(header, surface)
+            icon(header, sectionIcons.getValue(name), accent)
             header.gravity = Gravity.CENTER_VERTICAL or Gravity.START
             advanced.addView(body, LinearLayout.LayoutParams(-1, -2))
             sectionBodies[name] = body
@@ -918,10 +908,18 @@ class MainActivity : Activity() {
             }
             return body
         }
-        // Create categories in a stable, compact order independent of legacy control order.
-        listOf("Сессия и защита", "ChatGPT", "Захват и OCR", "Стол и лимиты",
-            "Память и распознавание", "Отчёты").forEach { section(it) }
-        var target = section("Сессия и защита")
+        sectionIcons.keys.forEach { section(it) }
+        section("Внешний вид").addView(android.widget.Switch(this).apply {
+            text = "Анимации интерфейса"
+            setTextColor(ink)
+            minHeight = dp(48)
+            isChecked = appearance.getBoolean("motion", true)
+            setOnCheckedChangeListener { _, enabled ->
+                appearance.edit().putBoolean("motion", enabled).apply()
+                snowdenCore.motionEnabled = enabled
+            }
+        })
+        var target = section("Система и безопасность")
         for (child in original) {
             val label = (child as? TextView)?.text?.toString().orEmpty()
             val heading = markers.entries.firstOrNull { label.startsWith(it.key) }?.value
@@ -943,14 +941,18 @@ class MainActivity : Activity() {
         // Three distinct pages with the original controls retained in memory.
         val dashboard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val journal = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val settings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val settings = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(heading("Настройки"))
+        }
         val topViews = (0 until content.childCount).map { content.getChildAt(it) }
         content.removeAllViews()
         // Status remains visible on every page; a settings action must not
         // report its result to a hidden TextView on another tab.
         root.addView(status, 2, LinearLayout.LayoutParams(-1, -2))
         status.textSize = 13f
-        status.maxLines = 4
+        status.maxLines = 2
+        status.ellipsize = android.text.TextUtils.TruncateAt.END
         status.setOnClickListener {
             android.app.AlertDialog.Builder(this)
                 .setTitle("Состояние")
@@ -960,31 +962,64 @@ class MainActivity : Activity() {
         }
         status.setPadding(dp(12), dp(6), dp(12), dp(6))
         status.background = shape(surface)
-        for (child in topViews) {
-            if (child === status) continue
-            val text = (child as? TextView)?.text?.toString().orEmpty()
-            val page = when {
-                child === operatorLiveText || text.startsWith("ЖИВОЙ ЖУРНАЛ") ||
-                    text.contains("МИНИ-ЖУРНАЛ") -> journal
-                child === cloudStatus || text.startsWith("AI Remote Control v") ||
-                    text.startsWith("Лабораторная диагностика") -> dashboard
-                text.startsWith("Тест сначала") -> null // Description is in the lab itself.
-                else -> settings
-            }
-            page?.addView(child)
+        val diagnostics = topViews.filterIsInstance<Button>().first {
+            it.text.toString().startsWith("Лабораторная диагностика")
         }
-        snowdenCore = SnowdenCoreView(this)
-        dashboard.addView(snowdenCore, 0, LinearLayout.LayoutParams(-1, dp(235)).apply {
-            bottomMargin = dp(12)
-        })
+        val version = topViews.filterIsInstance<TextView>().first {
+            it.text.toString().startsWith("AI Remote Control v")
+        }
+        val overlay = topViews.filterIsInstance<Button>().first {
+            it.text.contains("МИНИ-ЖУРНАЛ")
+        }
+        settings.addView(advanced)
+        version.textSize = 11f
+        version.setTextColor(muted)
+        version.setPadding(dp(4), dp(12), dp(4), 0)
+        settings.addView(version)
+
+        snowdenCore = SnowdenCoreView(this).apply {
+            motionEnabled = appearance.getBoolean("motion", true)
+        }
+        dashboard.addView(snowdenCore, LinearLayout.LayoutParams(-1, dp(210)))
+        dashboard.addView(heading("Подключение и готовность", 17f))
+        dashboard.addView(cloudStatus)
+        cloudStatus.textSize = 13f
+        readiness = card("Проверка готовности…")
+        dashboard.addView(readiness, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         val training = Button(this).apply {
             text = "Начать учебную сессию"
             setOnClickListener {
                 startActivity(Intent(this@MainActivity, SnowdenTrainingActivity::class.java))
             }
         }
-        dashboard.addView(training, LinearLayout.LayoutParams(-1, -2))
+        dashboard.addView(training, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         styleButton(training, accent)
+        icon(training, SnowdenConsoleIcon.Kind.PLAY, background)
+        dashboard.addView(diagnostics, LinearLayout.LayoutParams(-1, -2))
+        diagnostics.text = "Запустить диагностику"
+        styleButton(diagnostics)
+        icon(diagnostics, SnowdenConsoleIcon.Kind.CAPTURE, accent)
+
+        journal.addView(heading("Журнал"))
+        journal.addView(heading("Состояние системы", 17f))
+        operatorOverview = card()
+        journal.addView(operatorOverview)
+        journal.addView(heading("Учебная статистика", 17f))
+        journalStatistics = card()
+        journal.addView(journalStatistics)
+        journalChart = SnowdenTrainingChart(this)
+        journal.addView(journalChart, LinearLayout.LayoutParams(-1, dp(100)).apply { topMargin = dp(6) })
+        val export = Button(this).apply {
+            text = "Экспорт отчёта (JSON)"
+            setOnClickListener { exportDiagnostics() }
+        }
+        journal.addView(export, LinearLayout.LayoutParams(-1, -2))
+        styleButton(export)
+        icon(export, SnowdenConsoleIcon.Kind.EXPORT, accent)
+        journal.addView(heading("События и причины остановок", 17f))
+        operatorLiveText.typeface = android.graphics.Typeface.DEFAULT
+        journal.addView(operatorLiveText)
+        journal.addView(overlay)
         advanced.visibility = android.view.View.VISIBLE
         val pages = listOf(dashboard, journal, settings)
         pages.forEach { content.addView(it, LinearLayout.LayoutParams(-1, -2)) }
@@ -992,6 +1027,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(8), dp(4), dp(8), dp(4))
         }
+        val navIcons = listOf(SnowdenConsoleIcon.Kind.HOME, SnowdenConsoleIcon.Kind.LOG,
+            SnowdenConsoleIcon.Kind.SETTINGS)
         val navButtons = listOf("Главная", "Журнал", "Настройки").map { name ->
             Button(this).apply {
                 text = name
@@ -1006,29 +1043,45 @@ class MainActivity : Activity() {
             }
             navButtons.forEachIndexed { i, b ->
                 styleButton(b, if (i == index) accent else surface)
+                val navIcon = SnowdenConsoleIcon(navIcons[i], if (i == index) background else accent)
+                    .apply { setBounds(0, 0, dp(17), dp(17)) }
+                b.setCompoundDrawablesRelative(null, navIcon, null, null)
+                b.compoundDrawablePadding = dp(4)
+                b.textSize = 12f
+                b.setPadding(0, dp(6), 0, dp(6))
                 b.isSelected = i == index
             }
             (content.parent as? ScrollView)?.scrollTo(0, 0)
+            if (index == 1) {
+                val progress = getSharedPreferences("snowden_training", MODE_PRIVATE)
+                journalStatistics.text = "Раздачи  ${progress.getLong("hands", 0)}   ·   Баланс  ${progress.getLong("chips", 0)} фишек"
+                journalChart.balances = snowdenRecentBalances(progress)
+            }
             val selected = pages[index]
             selected.animate().cancel()
-            if (selected.isLaidOut && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            if (selected.isLaidOut && appearance.getBoolean("motion", true) &&
+                android.animation.ValueAnimator.areAnimatorsEnabled()) {
                 selected.alpha = 0.78f
                 selected.animate().alpha(1f).setDuration(150L).start()
             } else selected.alpha = 1f
         }
         navButtons.forEachIndexed { i, b -> b.setOnClickListener { showPage(i) } }
         root.addView(nav, LinearLayout.LayoutParams(-1, -2))
-        dashboard.childrenForCode102().filterIsInstance<Button>()
-            .firstOrNull { it.text.toString().startsWith("Лабораторная диагностика") }
-            ?.let {
-                it.text = "Запустить диагностику"
-                styleButton(it, accent)
-            }
         showPage(0)
     }
 
-    private fun ViewGroup.childrenForCode102(): List<android.view.View> =
-        (0 until childCount).map { getChildAt(it) }
+    private fun exportDiagnostics() {
+        if (!SnowdenDiagnosticReport.file(this).baseFile.exists()) {
+            status.text = "Сначала запустите диагностику на главной."
+            return
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "snowden-diagnostics.json")
+        }, diagnosticsExportRequest)
+    }
 
     /**
      * One explicit, in-app operator authorization. The app must have seen the
@@ -1317,6 +1370,22 @@ class MainActivity : Activity() {
     @Deprecated("Android Activity result used to keep minimum dependencies")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == diagnosticsExportRequest) {
+            if (resultCode != RESULT_OK) return
+            val uri = data?.data ?: return
+            try {
+                val saved = SnowdenDiagnosticReport.file(this).readFully().toString(Charsets.UTF_8)
+                val report = org.json.JSONObject(saved)
+                    .put("incident_log", org.json.JSONObject(OnDeviceIncidentRecorder.exportReport(this)))
+                    .toString(2).toByteArray(Charsets.UTF_8)
+                val output = contentResolver.openOutputStream(uri) ?: error("Файл недоступен")
+                output.use { it.write(report) }
+                status.text = "Отчёт диагностики сохранён."
+            } catch (_: Exception) {
+                status.text = "Ошибка сохранения отчёта. Повторите экспорт."
+            }
+            return
+        }
         if (requestCode == layoutImportRequest) {
             if (resultCode == RESULT_OK && data?.data != null) {
                 try {
@@ -1391,20 +1460,6 @@ class MainActivity : Activity() {
                         "Можно прикрепить JSON в чат для анализа ошибок распознавания."
                 } catch (_: Exception) {
                     status.text = "Не удалось экспортировать журнал. Локальные данные сохранены."
-                }
-            }
-            return
-        }
-        if (requestCode == incidentExportRequest) {
-            if (resultCode == RESULT_OK && data?.data != null) {
-                try {
-                    val uri = requireNotNull(data.data)
-                    val bytes = OnDeviceIncidentRecorder.exportReport(this).toByteArray(Charsets.UTF_8)
-                    contentResolver.openOutputStream(uri, "w")?.use { it.write(bytes) }
-                        ?: error("Документ не открыт")
-                    status.text = "Отчёт сохранён (${bytes.size} байт). Прикрепите его к чату для доработки."
-                } catch (_: Exception) {
-                    status.text = "Не удалось сохранить отчёт — журнал остался на телефоне"
                 }
             }
             return
