@@ -15,7 +15,8 @@ class TestDelayedDispatch(unittest.TestCase):
         self.assertIn('FrameStore.captureEpoch, FrameStore.isCapturing',text)
     def test_requires_fresh_root_not_fallback(self):
         text=(SRC/'LiveGestureAccessibilityService.kt').read_text()
-        self.assertIn('LiveForegroundProbe.recordRoot(rootPackage, now)', text)
+        self.assertIn('val rootNode = rootInActiveWindow', text)
+        self.assertIn('LiveForegroundProbe.recordRoot(rootNode, now)', text)
         self.assertNotIn('?: e.packageName', text)
         self.assertIn('rootInActiveWindow?.packageName?.toString(), LiveGamePermissionGate.packageName()',text)
     def test_observation_source_kept(self):
