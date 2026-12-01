@@ -34,23 +34,12 @@ object OneWinRecordedCashTableUi {
     // The right column of the original screenshot is the raise editor,
     // not a fourth seat or a second action strip.
     private val spaces = Regex("""\s+""")
-    private val amount = Regex("""(?iu)(\d{1,5}(?:[.,]\d{1,2})?)\s*\$""")
+    private val confirmLabel = Regex("""(?iu)^подтвердить\s*[:=]?\s*""")
     private fun clean(raw: String) = raw.lowercase().trim().replace(spaces, " ")
 
-    fun moneyToCents(raw: String): Long? {
-        if (!Regex("""\d{1,5}(?:[.,]\d{1,2})?""").matches(raw)) return null
-        val split = raw.replace(',', '.').split('.')
-        val whole = split[0].toLongOrNull() ?: return null
-        val cents = when (split.getOrNull(1)?.length) {
-            null -> 0L
-            1 -> split[1].toLongOrNull()?.times(10L)
-            2 -> split[1].toLongOrNull()
-            else -> null
-        } ?: return null
-        return (whole * 100L + cents).takeIf { it in 1L..9_999_999L }
-    }
     private fun amountAfter(label: String): Long? =
-        amount.find(label)?.groupValues?.get(1)?.let(::moneyToCents)
+        VirtualChipDisplayParser.parseHundredths(confirmLabel.replaceFirst(clean(label), ""))
+            ?.takeIf { it > 0L }
 
     private fun lane(raw: String): Pair<OneWinRecordedAction, Long?>? {
         val s = clean(raw)
@@ -60,9 +49,9 @@ object OneWinRecordedCashTableUi {
             s in setOf("ставка", "bet") -> OneWinRecordedAction.BET to null
             s in setOf("рейз", "raise") -> OneWinRecordedAction.RAISE to null
             s == "колл" || s == "call" -> OneWinRecordedAction.CALL to null
-            Regex("""(?iu)^(колл|call)\s*\d{1,5}(?:[.,]\d{1,2})?\s*\$$""")
-                .matches(s) -> OneWinRecordedAction.CALL to amountAfter(s)
-            else -> null
+            else -> VirtualChipDisplayParser.parseLabel(s)
+                ?.takeIf { it.kind == NumericCandidateKind.CALL_AMOUNT && it.hundredths > 0L }
+                ?.let { OneWinRecordedAction.CALL to it.hundredths }
         }
     }
 

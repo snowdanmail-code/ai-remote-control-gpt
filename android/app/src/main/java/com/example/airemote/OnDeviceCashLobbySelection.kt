@@ -72,20 +72,8 @@ object OneWinCashLobbyLimitsStore {
             .putLong(MAX_BUYIN, maxBuyInCents).commit()
     }
 
-    /** Strict decimal dollar input: "4", "4.00", "0.04". */
-    fun parseDollars(raw: String): Long? {
-        val txt = raw.trim().replace(',', '.')
-        if (!Regex("""[0-9]{1,6}(?:\.[0-9]{1,2})?""").matches(txt)) return null
-        val items = txt.split('.')
-        val major = items[0].toLongOrNull() ?: return null
-        val cents = when (items.getOrNull(1)?.length) {
-            null -> 0L
-            1 -> (items[1].toLongOrNull() ?: return null) * 10L
-            2 -> items[1].toLongOrNull() ?: return null
-            else -> return null
-        }
-        return major * 100L + cents
-    }
+    fun parseChipLimit(raw: String): Long? =
+        VirtualChipDisplayParser.parseHundredths(raw)
 }
 
 object OnDeviceCashLobbySelection {
@@ -287,7 +275,7 @@ object OnDeviceCashLobbySelection {
     @Synchronized fun onConfirmed(context: Context, lobby: OneWinCashLobbySnapshot) {
         val limits = OneWinCashLobbyLimitsStore.read(context)
         if (OperatorStopStore.isStopped(context) || limits == null) {
-            reset("Нет установленных денежных лимитов или активен STOP")
+            reset("Нет установленных лимитов фишек или активен STOP")
             return
         }
         val choice = OneWinCashLobbySelector.choose(lobby.tables, limits)

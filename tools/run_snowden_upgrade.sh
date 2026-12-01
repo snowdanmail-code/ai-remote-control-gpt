@@ -7,7 +7,7 @@ app=com.example.airemote.dev
 main="$app/com.example.airemote.MainActivity"
 tools="$ANDROID_HOME/build-tools/35.0.0"
 
-printf '%s  %s\n' '59a6d94f05f3e43073454f86adb5ff0f3fd6c2c0f1e17be3399eb79ce35eeb56' "$old_apk" | sha256sum -c
+printf '%s  %s\n' '87a854b03f17397db5b53234a9e997765732ed32fed7f540994d8c590447880a' "$old_apk" | sha256sum -c
 for apk in "$old_apk" "$new_apk"; do
     "$tools/apksigner" verify --print-certs "$apk" |
         grep -F 'certificate SHA-256 digest: 511567f44b5e527b8b388d0ea2a66ad30725a856ef76670c027b88c25007cd2c'
@@ -17,7 +17,7 @@ done
 adb install "$old_apk"
 old_launch="$(adb shell am start -W -n "$main" | tr -d '\r')"
 grep -qx 'Status: ok' <<< "$old_launch"
-adb shell dumpsys package "$app" | grep -F 'versionCode=105' > /dev/null
+adb shell dumpsys package "$app" | grep -F 'versionCode=104' > /dev/null
 adb shell am force-stop "$app"
 adb shell run-as "$app" mkdir -p shared_prefs
 
@@ -79,4 +79,4 @@ with sqlite3.connect(sys.argv[1]) as db:
     print("Retained SQLite rows; schema version", db.execute("PRAGMA user_version").fetchone()[0])
 PYCODE
 sha256sum "$new_apk"
-echo 'Verified in-place upgrade 105 -> 106, STOP, overlay position, training preferences and SQLite rows intact'
+echo 'Verified in-place upgrade 104 -> 106, STOP, overlay position, training preferences and SQLite rows intact'

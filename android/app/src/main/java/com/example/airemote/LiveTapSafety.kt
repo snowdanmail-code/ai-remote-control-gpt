@@ -64,9 +64,7 @@ object LiveTapSafety {
             LiveAction.FOLD -> normalized in setOf("FOLD", "СБРОС", "ПАС")
             LiveAction.CHECK -> normalized in setOf("CHECK", "ЧЕК", "ПРОПУСТИТЬ")
             LiveAction.CALL -> normalized in setOf("CALL", "КОЛЛ", "УРАВНЯТЬ") ||
-                (Regex("[0-9][.,][0-9]").containsMatchIn(label) &&
-                    VirtualChipDisplayParser.parseLabel(label)
-                        ?.let { it.kind == NumericCandidateKind.CALL_AMOUNT } == true)
+                VirtualChipDisplayParser.parseLabel(label)?.kind == NumericCandidateKind.CALL_AMOUNT
             LiveAction.BET -> normalized in setOf("BET", "СТАВКА", "ПОСТАВИТЬ")
             LiveAction.RAISE -> normalized in setOf("RAISE", "РЕЙЗ", "ПОВЫСИТЬ")
         }

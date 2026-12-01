@@ -90,8 +90,7 @@ class ActionControlDiagnostics(
                 "check", "чек", "пропустить" -> ExactActionCandidate.CHECK
                 "call", "колл", "уравнять", "ответить" -> ExactActionCandidate.CALL
                 else -> VirtualChipDisplayParser.parseLabel(raw)
-                    ?.takeIf { it.kind == NumericCandidateKind.CALL_AMOUNT &&
-                        Regex("[0-9][.,][0-9]").containsMatchIn(raw) }
+                    ?.takeIf { it.kind == NumericCandidateKind.CALL_AMOUNT }
                     ?.let { ExactActionCandidate.CALL }
             }
             HeroControlLane.BET_RAISE -> when (text) {

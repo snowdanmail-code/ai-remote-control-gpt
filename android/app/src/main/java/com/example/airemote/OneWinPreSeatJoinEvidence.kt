@@ -143,36 +143,25 @@ data class OneWinBuyInDialogReading(
 }
 
 object OneWinBuyInDialogParser {
-    private val moneyToken = Regex("""(?iu)(\d{1,6}(?:[.,]\d{1,2})?)\s*\$""")
-    private val blinds = Regex(
-        """(?iu)(\d{1,5}(?:[.,]\d{1,2})?)\s*\$?\s*/\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*\$""")
     private val minLabel = Regex("""^(?:мин|min)(?![\p{L}\p{N}_])""")
     private val maxLabel = Regex("""^(?:макс|max)(?![\p{L}\p{N}_])""")
     private fun norm(raw: String): String = raw.lowercase()
         .replace('ё','е').replace(Regex("""\s+"""), " ").trim()
-    /** Pure Kotlin amount parsing; JVM scenario builds do not link Android preferences. */
-    private fun cents(raw: String): Long? {
-        val txt = raw.trim().replace(',', '.')
-        if (!Regex("""[0-9]{1,6}(?:\.[0-9]{1,2})?""").matches(txt)) return null
-        val parts = txt.split('.')
-        val major = parts[0].toLongOrNull() ?: return null
-        val minor = when (parts.getOrNull(1)?.length) {
-            null -> 0L
-            1 -> parts[1].toLongOrNull()?.times(10L)
-            2 -> parts[1].toLongOrNull()
-            else -> null
-        } ?: return null
-        return (major * 100L + minor).takeIf { it in 0L..100_000_000L }
+    private val variantLabel = Regex("""(?iu)\b(?:холдем|hold['’]?em)(?:\s+NL)?\s*[:=]?""")
+
+    private fun amountAfter(text: String, label: Regex): Long? {
+        val normalized = norm(text)
+        val match = label.find(normalized)
+        val amount = if (match == null) normalized else
+            normalized.substring(match.range.last + 1).trimStart(' ', ':', '=')
+        return VirtualChipDisplayParser.parseHundredths(amount)
     }
-    private fun values(text: String) = moneyToken.findAll(text)
-        .mapNotNull { cents(it.groupValues[1]) }.toList()
-    private fun parseMoneyBand(lines: List<PositionedOcrLine>, lower: Int, upper: Int,
-                               keyword: Regex): Long? {
+
+    private fun parseAmountBand(lines: List<PositionedOcrLine>, lower: Int, upper: Int,
+                                keyword: Regex): Long? {
         val row = lines.filter { it.box.centerY() in lower..upper }
-        val matching = row.filter { keyword.containsMatchIn(norm(it.text)) }
-        if (matching.isEmpty()) return null
-        val joined = row.sortedBy { it.box.left }.joinToString(" ") { it.text }
-        return values(joined).singleOrNull()
+        if (row.none { keyword.containsMatchIn(norm(it.text)) }) return null
+        return row.mapNotNull { amountAfter(it.text, keyword) }.singleOrNull()
     }
     fun read(lines: List<PositionedOcrLine>): OneWinBuyInDialogReading {
         val valid = lines.filter { it.box.valid() && it.text.isNotBlank() }
@@ -184,20 +173,18 @@ object OneWinBuyInDialogParser {
         if (!hasHeader) return OneWinBuyInDialogReading(OneWinBuyInReadingStatus.NOT_DIALOG)
         val variant = valid.filter { it.box.centerY() in 105..178 }
             .joinToString(" ") { it.text }
-        val match = blinds.find(variant)
-        val pair = if (variant.contains("холдем", true) || variant.contains("holdem", true))
-            match?.let { cents(it.groupValues[1]) to cents(it.groupValues[2]) }
-        else null
-        val balance = parseMoneyBand(valid, 165, 225,
+        val tag = variantLabel.find(variant)
+        val pair = tag?.let { VirtualChipDisplayParser.parsePair(variant.substring(it.range.last + 1)) }
+        val balance = parseAmountBand(valid, 165, 225,
             Regex("""доступно\s+средств|available\s+(funds|balance)"""))
-        val debit = parseMoneyBand(valid, 216, 279,
+        val debit = parseAmountBand(valid, 216, 279,
             Regex("""будет\s+списано|will\s+be\s+debited"""))
         val buttons = valid.filter { it.box.centerY() in 277..389 }
         fun labeledValue(re: Regex, xRange: IntRange): Long? {
             val grouped = buttons.filter { it.box.centerX() in xRange }
             // Labels and amounts may occupy separate OCR text lines.
             if (grouped.none { re.containsMatchIn(norm(it.text)) }) return null
-            return grouped.flatMap { values(it.text) }.distinct().singleOrNull()
+            return grouped.mapNotNull { amountAfter(it.text, re) }.distinct().singleOrNull()
         }
         val minLabels = buttons.filter {
             it.box.centerX() in 30..340 &&
@@ -208,7 +195,7 @@ object OneWinBuyInDialogParser {
         val maximum = labeledValue(maxLabel, 680..980)
         val input = buttons.filter { it.box.centerX() in 350..675 &&
             !norm(it.text).contains("мин") && !norm(it.text).contains("макс") }
-            .flatMap { values(it.text) }.singleOrNull()
+            .mapNotNull { VirtualChipDisplayParser.parseHundredths(it.text) }.singleOrNull()
         val ok = valid.filter { it.box.centerY() in 916..991 &&
             it.box.centerX() in 350..680 &&
             norm(it.text) in setOf("ok","ок") }.singleOrNull()?.box

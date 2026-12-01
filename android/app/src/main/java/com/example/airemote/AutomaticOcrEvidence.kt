@@ -15,7 +15,7 @@ data class AutomaticOcrEvidence(
     fun summary(): String =
         "Фоновое OCR: кадр ${ticket.frameSequence}; " +
         "кнопки ${interpretation.actions.joinToString { it.action.name }.ifEmpty { "?" }}; " +
-        "числа ${interpretation.numbers.joinToString { "${it.kind}=${it.amount}" }.ifEmpty { "?" }}; " +
+        "числа ${interpretation.numbers.joinToString { "${it.kind}=${it.displayAmount}" }.ifEmpty { "?" }}; " +
         "стадия $probableStage; панель $turnDisplay; " +
         "OCR ${agreement.status}; стол/раздача ${identity.status}; касания запрещены"
 }

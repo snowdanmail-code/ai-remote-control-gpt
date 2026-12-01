@@ -112,7 +112,7 @@ data class RegionTextObservation(
     val text: String,
     /** Null means not an unambiguous, plain integer. No synthetic zero. */
     val numericValue: Long?,
-    /** Exact decimal amount, in hundredths of the currency unit, if explicitly marked $. */
+    /** Display amount in hundredths of a chip unit. */
     val amountMinorUnits: Long? = null
 )
 data class RegionObservationReport(
@@ -196,15 +196,8 @@ class RealFrameRegionDiagnostics(private val maxAgeMs: Long = 1500L) {
         return match.groupValues[1].toLongOrNull()?.takeIf { it in 0L..120L }
     }
 
-    private fun parseMoneyMinorUnits(raw: String): Long? {
-        // The authentic videos display 0.17 $ and 3.16 $. No inferred units,
-        // hidden decimal precision, currency conversion, or rounding.
-        val match = Regex("""^([0-9]{1,7})[.,]([0-9]{2})\s*\$""")
-            .matchEntire(raw.trim()) ?: return null
-        val major = match.groupValues[1].toLongOrNull() ?: return null
-        val fractional = match.groupValues[2].toLongOrNull() ?: return null
-        return major * 100L + fractional
-    }
+    private fun parseMoneyMinorUnits(raw: String): Long? =
+        VirtualChipDisplayParser.parseHundredths(raw)
 
     private fun parseNumber(raw: String): Long? {
         // No currencies, decimals, abbreviations (K/M) or OCR guesswork.
