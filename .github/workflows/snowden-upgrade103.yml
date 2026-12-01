@@ -1,4 +1,4 @@
-name: SNOWDEN Code 103 to Code 104 upgrade
+name: SNOWDEN Code 104 to Code 105 upgrade
 on:
   push:
     branches: [qa/snowden-upgrade103]
@@ -19,8 +19,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for attempt in $(seq 1 36); do
-            status="$(gh api repos/${GITHUB_REPOSITORY}/actions/runs/46532242863 --jq '.status + ":" + (.conclusion // "")')"
+          for attempt in $(seq 1 64); do
+            status="$(gh api repos/${GITHUB_REPOSITORY}/actions/runs/46542872809 --jq '.status + ":" + (.conclusion // "")')"
             if [[ "$status" == "completed:success" ]]; then exit 0; fi
             if [[ "$status" == completed:* ]]; then echo "$status"; exit 1; fi
             sleep 15
@@ -29,14 +29,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '46517432304'
-          name: ai-remote-control-operator-console-code103
+          run-id: '46532242863'
+          name: ai-remote-control-operator-console-code104
           path: upgrade/baseline
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '46532242863'
-          name: ai-remote-control-operator-console-code104
+          run-id: '46542872809'
+          name: ai-remote-control-operator-console-code105
           path: upgrade/candidate
       - uses: android-actions/setup-android@v3
         with:
@@ -61,11 +61,11 @@ jobs:
           emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 36
-            bash tools/run_snowden_upgrade.sh upgrade/baseline/AI-Remote-Control-GPT-Operator-Console-Code103.apk upgrade/candidate/AI-Remote-Control-GPT-Operator-Console-Code104.apk | tee artifacts/upgrade103.log
-            grep -F 'Verified in-place upgrade 103 -> 104, STOP and saved overlay position intact' artifacts/upgrade103.log
+            bash tools/run_snowden_upgrade.sh upgrade/baseline/AI-Remote-Control-GPT-Operator-Console-Code104.apk upgrade/candidate/AI-Remote-Control-GPT-Operator-Console-Code105.apk | tee artifacts/upgrade103.log
+            grep -F 'Verified in-place upgrade 104 -> 105, STOP, overlay position, training preferences and SQLite rows intact' artifacts/upgrade103.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: snowden-code103-upgrade-evidence
+          name: snowden-code104-upgrade-evidence
           path: artifacts/
           if-no-files-found: warn

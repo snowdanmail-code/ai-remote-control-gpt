@@ -7,7 +7,7 @@ app=com.example.airemote.dev
 main="$app/com.example.airemote.MainActivity"
 tools="$ANDROID_HOME/build-tools/35.0.0"
 
-printf '%s  %s\n' '57de1b121a2c788ad93c50a8a489f5b177a2a38da58614a0562efe16fbb24429' "$old_apk" | sha256sum -c
+printf '%s  %s\n' '87a854b03f17397db5b53234a9e997765732ed32fed7f540994d8c590447880a' "$old_apk" | sha256sum -c
 for apk in "$old_apk" "$new_apk"; do
     "$tools/apksigner" verify --print-certs "$apk" |
         grep -F 'certificate SHA-256 digest: 511567f44b5e527b8b388d0ea2a66ad30725a856ef76670c027b88c25007cd2c'
@@ -17,7 +17,7 @@ done
 adb install "$old_apk"
 old_launch="$(adb shell am start -W -n "$main" | tr -d '\r')"
 grep -qx 'Status: ok' <<< "$old_launch"
-adb shell dumpsys package "$app" | grep -F 'versionCode=103' > /dev/null
+adb shell dumpsys package "$app" | grep -F 'versionCode=104' > /dev/null
 adb shell am force-stop "$app"
 adb shell run-as "$app" mkdir -p shared_prefs
 
@@ -26,8 +26,34 @@ printf '%s\n' '<?xml version="1.0" encoding="utf-8"?><map><boolean name="emergen
 printf '%s\n' '<?xml version="1.0" encoding="utf-8"?><map><float name="x_fraction" value="0.42" /><float name="y_fraction" value="0.31" /></map>' |
     adb shell -T "run-as $app sh -c 'cat > shared_prefs/operator_stop_overlay.xml'"
 
+printf '%s\n' '<?xml version="1.0" encoding="utf-8"?><map><long name="hands" value="17" /><long name="chips" value="129" /></map>' |
+    adb shell -T "run-as $app sh -c 'cat > shared_prefs/snowden_training.xml'"
+
+fixture_dir="$(mktemp -d)"
+trap 'rm -rf "$fixture_dir"' EXIT
+python3 - "$fixture_dir/before.db" <<'PYCODE'
+import re
+import sqlite3
+import sys
+from pathlib import Path
+
+store = Path("android/app/src/main/java/com/example/airemote/AndroidHandLearningStore.kt")
+schema = re.findall(r'db\.execSQL\("""(CREATE TABLE.*?)"""\)', store.read_text(), re.S)
+assert len(schema) == 4
+with sqlite3.connect(sys.argv[1]) as db:
+    for sql in schema:
+        db.execute(sql)
+    db.execute("PRAGMA user_version=1")
+    db.execute("INSERT INTO completed_hands VALUES(?,?,?,?,?)", ("upgrade_table", "upgrade_hand", 1, 12, 30))
+    db.execute("INSERT INTO hand_hero_actions VALUES(?,?,?,?,?,?,?)",
+        ("upgrade_table", "upgrade_hand", "action1", "RIVER", "CALL", 4, 10))
+    db.execute("INSERT INTO opponents(opponent_key, observed_hands) VALUES(?,?)", ("upgrade_opponent", 1))
+PYCODE
+adb shell run-as "$app" mkdir -p databases
+adb shell -T "run-as $app sh -c 'cat > databases/hand_learning_v1.db'" < "$fixture_dir/before.db"
+
 preferences() {
-    adb exec-out run-as "$app" cat         shared_prefs/operator_control_v1.xml shared_prefs/operator_stop_overlay.xml
+    adb exec-out run-as "$app" cat         shared_prefs/operator_control_v1.xml shared_prefs/operator_stop_overlay.xml shared_prefs/snowden_training.xml
 }
 before="$(preferences)"
 grep -q 'name="emergency_stopped" value="true"' <<< "$before"
@@ -37,7 +63,20 @@ grep -q 'name="y_fraction" value="0.31"' <<< "$before"
 adb install -r "$new_apk"
 new_launch="$(adb shell am start -W -n "$main" | tr -d '\r')"
 grep -qx 'Status: ok' <<< "$new_launch"
-adb shell dumpsys package "$app" | grep -F 'versionCode=104' > /dev/null
+adb shell dumpsys package "$app" | grep -F 'versionCode=105' > /dev/null
 test "$(preferences)" = "$before"
+adb shell am force-stop "$app"
+adb exec-out run-as "$app" cat databases/hand_learning_v1.db > "$fixture_dir/after.db"
+python3 - "$fixture_dir/after.db" <<'PYCODE'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as db:
+    assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    assert db.execute("SELECT * FROM completed_hands").fetchall() == [("upgrade_table", "upgrade_hand", 1, 12, 30.0)]
+    assert db.execute("SELECT action FROM hand_hero_actions").fetchall() == [("CALL",)]
+    assert db.execute("SELECT observed_hands FROM opponents").fetchall() == [(1,)]
+    print("Retained SQLite rows; schema version", db.execute("PRAGMA user_version").fetchone()[0])
+PYCODE
 sha256sum "$new_apk"
-echo 'Verified in-place upgrade 103 -> 104, STOP and saved overlay position intact'
+echo 'Verified in-place upgrade 104 -> 105, STOP, overlay position, training preferences and SQLite rows intact'
