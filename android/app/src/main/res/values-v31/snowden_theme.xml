@@ -1,6 +1,6 @@
 <resources>
     <style name="SnowdenLaunchTheme" parent="SnowdenTheme">
-        <item name="android:windowSplashScreenBackground">#0A111B</item>
+        <item name="android:windowSplashScreenBackground">@color/snowden_night</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/snowden_splash</item>
         <item name="android:windowSplashScreenAnimationDuration">520</item>
     </style>

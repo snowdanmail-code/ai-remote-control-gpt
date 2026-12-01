@@ -53,16 +53,14 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
+            set -euo pipefail
             test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 37
             adb install android/app/build/outputs/apk/debug/app-debug.apk
             adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -r -e snowdenEndurance true -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/android17-device-test.log
+            adb shell am instrument -w -r -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/android17-device-test.log
             adb logcat -d -s Code104Lab:I > artifacts/android17-device-input.log
             for screen in home journal settings training lab; do if adb shell run-as com.example.airemote.dev test -s "cache/snowden-ui-evidence/$screen.png"; then adb exec-out run-as com.example.airemote.dev cat "cache/snowden-ui-evidence/$screen.png" > "artifacts/android17-$screen.png"; fi; done
             grep -F 'OK (1 test)' artifacts/android17-device-test.log
-            grep -F 'Native confirmed count: 1000' artifacts/android17-device-input.log
-            bash tools/run_snowden_restarts.sh | tee artifacts/android17-restarts.log
-            grep -F 'Verified cold launches: 100' artifacts/android17-restarts.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

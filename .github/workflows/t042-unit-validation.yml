@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # T051: Avoid billing for obsolete 5-7 minute validations when multiple
 # incremental commits arrive on the same PR. GitHub Actions on PRIVATE
@@ -182,6 +183,13 @@ jobs:
           AI_REMOTE_SIGNING_KEY_ALIAS: ${{ secrets.EXISTING_APK_KEY_ALIAS }}
           AI_REMOTE_SIGNING_KEY_PASSWORD: ${{ secrets.EXISTING_APK_KEY_PASSWORD }}
         run: gradle --no-daemon :app:assembleDebugAndroidTest
+      - name: Retrieve the previous compatible build for in-place upgrade
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '46542872809'
+          name: ai-remote-control-operator-console-code105
+          path: upgrade/baseline
       - name: Require emulator hardware acceleration
         shell: bash
         run: |
@@ -210,7 +218,10 @@ jobs:
           script: |
             set -euo pipefail
             test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = '36'
-            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            bash tools/run_snowden_upgrade.sh \
+              upgrade/baseline/AI-Remote-Control-GPT-Operator-Console-Code105.apk \
+              android/app/build/outputs/apk/debug/app-debug.apk | tee artifacts/Code106-device-upgrade.log
+            adb shell pm clear com.example.airemote.dev | grep -Fx Success
             adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am start -W -n com.example.airemote.dev/com.example.airemote.MainActivity
             adb shell am instrument -w -r -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/Code106-device-test.log
@@ -227,17 +238,8 @@ jobs:
           path: |
             artifacts/Code106-device-*.log
             artifacts/Code106-device-*.png
-      - name: Publish verified Samsung candidate (not production-ready)
-        uses: actions/upload-artifact@v4
-        with:
-          name: ai-remote-control-operator-console-code106
-          retention-days: 14
-          if-no-files-found: error
-          path: |
-            artifacts/AI-Remote-Control-GPT-Operator-Console-Code106.apk
-            artifacts/AI-Remote-Control-GPT-Operator-Console-Code106.apk.sha256
             artifacts/Code106-upgrade-verification.json
-            artifacts/Code106-device-test.log
+            artifacts/AI-Remote-Control-GPT-Operator-Console-Code106.apk.sha256
       - name: Erase private signing key
         if: always()
         shell: bash
