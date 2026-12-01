@@ -88,7 +88,7 @@ internal class SnowdenCoreView(context: Context) : View(context) {
         paint.strokeWidth = 2.5f
         paint.strokeCap = Paint.Cap.ROUND
         paint.color = state.color
-        val running = state == State.WORKING
+        val running = state == State.WORKING && android.animation.ValueAnimator.areAnimatorsEnabled()
         val angle = if (running) (SystemClock.uptimeMillis() % 4000L) * 0.09f else 35f
         canvas.drawArc(ring, angle, 52f, false, paint)
         canvas.drawArc(ring, angle + 180f, 52f, false, paint)

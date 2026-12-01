@@ -146,8 +146,19 @@ class Code104LabDeviceTest {
             try {
                 navigate(activity, "Начать учебную сессию")
                 val training = checkNotNull(trainingMonitor.waitForActivityWithTimeout(5_000L))
-                try { captureScreen("training") }
-                finally { instrumentation.runOnMainSync { training.finish() } }
+                try {
+                    captureScreen("training")
+                    val before = context.getSharedPreferences("snowden_training", Context.MODE_PRIVATE)
+                        .getLong("hands", 0)
+                    assertTrue("No account should be authorized on a clean emulator",
+                        !ChatGptCloudBridge.planUsageAuthorized(context))
+                    navigate(training, "Раздать и запросить ходы ChatGPT")
+                    assertTrue("Training must explain a blocked model request",
+                        await(5_000L) { visibleText(training).contains("Подключите ChatGPT") })
+                    assertTrue("A blocked model request must leave completed hands intact",
+                        context.getSharedPreferences("snowden_training", Context.MODE_PRIVATE)
+                            .getLong("hands", 0) == before)
+                } finally { instrumentation.runOnMainSync { training.finish() } }
             } finally {
                 instrumentation.removeMonitor(trainingMonitor)
             }
