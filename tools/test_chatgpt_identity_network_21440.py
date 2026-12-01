@@ -36,7 +36,7 @@ class IdentityNetworkRegression(unittest.TestCase):
         self.assertNotIn('val primaryActions',main)
         self.assertIn('advanced.addView(control)',main)
         self.assertEqual(main.count('button("ВОЙТИ ЧЕРЕЗ CHATGPT")'),1)
-        self.assertEqual(main.count('button("ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ")'),1)
+        self.assertEqual(main.count('button("ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ")'),0)
     def test_workflow_yaml_no_blank_env_step(self):
         workflow=(R/'.github/workflows/android.yml').read_text()
         self.assertNotIn('        env:\n        run:',workflow)

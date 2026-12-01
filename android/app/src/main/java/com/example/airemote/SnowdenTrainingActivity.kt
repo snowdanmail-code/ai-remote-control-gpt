@@ -108,18 +108,15 @@ class SnowdenTrainingActivity : Activity() {
     private fun refreshStatistics() {
         statistics.text = "Раздач: ${progress.getLong("hands", 0)} · " +
             "Результат: ${progress.getLong("chips", 0)} фишек"
-        chart.balances = recentBalances()
+        chart.balances = snowdenRecentBalances(progress)
     }
-
-    private fun recentBalances(): List<Long> = progress.getString("recent_balances", null)
-        .orEmpty().split(',').mapNotNull(String::toLongOrNull).takeLast(20)
 
     private fun saveResult(change: Int): Boolean {
         val total = progress.getLong("chips", 0) + change
         return progress.edit()
             .putLong("hands", progress.getLong("hands", 0) + 1)
             .putLong("chips", total)
-            .putString("recent_balances", (recentBalances() + total).takeLast(20).joinToString(","))
+            .putString("recent_balances", (snowdenRecentBalances(progress) + total).takeLast(20).joinToString(","))
             .commit()
     }
 

@@ -41,7 +41,7 @@ class Code103ConsoleTests(unittest.TestCase):
         self.assertIn("sectionBodies.forEach { (key, other) ->", self.main)
         self.assertIn("val opened = show && key == name", self.main)
         self.assertIn("root.addView(status, 2", self.main)
-        self.assertIn('it.text = "Запустить диагностику"', self.main)
+        self.assertIn('diagnostics.text = "Запустить диагностику"', self.main)
 
 if __name__ == "__main__":
     unittest.main()

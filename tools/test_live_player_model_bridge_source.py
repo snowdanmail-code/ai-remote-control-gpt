@@ -16,8 +16,10 @@ class RealCaptureModelBridgeTests(unittest.TestCase):
         ocr=(JAVA/"OnDeviceAutomaticOcr.kt").read_text()
         self.assertNotIn("АНАЛИЗ ИГРЫ В CHATGPT — ТЕСТ",ui)
         self.assertNotIn("ChatGptCloudBridge.askPrompt(",ui)
-        self.assertIn('button("ТЕСТ РЕШЕНИЯ CHATGPT НА УЧЕБНОЙ РАЗДАЧЕ")',ui)
-        self.assertIn('ChatGptCloudBridge.testDecisionContract(this@MainActivity)',ui)
+        suite=(JAVA/"SnowdenDiagnosticSuite.kt").read_text()
+        self.assertIn('.putExtra("EXTENDED_DIAGNOSTICS", true)',ui)
+        self.assertNotIn('button("ТЕСТ РЕШЕНИЯ CHATGPT НА УЧЕБНОЙ РАЗДАЧЕ")',ui)
+        self.assertIn('ChatGptCloudBridge.testDecisionContract(context)',suite)
         self.assertNotIn("ChatGptCloudBridge.askPrompt(",ocr)
     def test_source_does_not_authorize_actions(self):
         x=(JAVA/"LivePlayerModelContext.kt").read_text()

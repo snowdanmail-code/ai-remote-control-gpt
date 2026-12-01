@@ -76,8 +76,8 @@ jobs:
             android/app/build/test-results/testDebugUnitTest/*.xml
             android/app/build/reports/tests/testDebugUnitTest/
 
-  # Only the approved same-repository Code 105 draft branch may produce a signed candidate.
-  signed-code105-candidate:
+  # Only the approved same-repository Code 106 draft branch may produce a signed candidate.
+  signed-code106-candidate:
     needs: unit-validation
     if: >-
       ${{ github.repository == 'snowdanmail-code/ai-remote-control-gpt' &&
@@ -128,7 +128,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Stage prototype versionCode 105 (no tracked source mutation)
+      - name: Stage prototype versionCode 106 (no tracked source mutation)
         shell: bash
         run: |
           python3 - <<'PYCODE'
@@ -137,9 +137,9 @@ jobs:
           s = p.read_text()
           assert s.count('versionCode = 75') == 1
           assert s.count('versionName = "2.14.41-in-app-oauth-hardening"') == 1
-          s = s.replace('versionCode = 75', 'versionCode = 105', 1)
+          s = s.replace('versionCode = 75', 'versionCode = 106', 1)
           s = s.replace('versionName = "2.14.41-in-app-oauth-hardening"',
-                        'versionName = "2.14.41-operator-console-code105"', 1)
+                        'versionName = "2.14.41-operator-console-code106"', 1)
           p.write_text(s)
           PYCODE
       - name: Build signed APK after successful validation
@@ -158,23 +158,23 @@ jobs:
             --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt" \
             --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
             --baseline-package com.example.airemote.dev \
-            --baseline-version-code 104 \
+            --baseline-version-code 105 \
             --baseline-cert-sha256 511567f44b5e527b8b388d0ea2a66ad30725a856ef76670c027b88c25007cd2c \
-            --report artifacts/Code105-upgrade-verification.json
+            --report artifacts/Code106-upgrade-verification.json
           python3 - <<'PYCODE'
           import json, os
           from pathlib import Path
-          v = json.loads(Path('artifacts/Code105-upgrade-verification.json').read_text())
-          assert v['version_code'] == 105
+          v = json.loads(Path('artifacts/Code106-upgrade-verification.json').read_text())
+          assert v['version_code'] == 106
           assert v['package'] == 'com.example.airemote.dev'
           v['source_commit'] = os.environ['GITHUB_SHA']
-          with open('artifacts/Code105-upgrade-verification.json', 'w') as report:
+          with open('artifacts/Code106-upgrade-verification.json', 'w') as report:
               json.dump(v, report, indent=2)
               report.write('\n')
           PYCODE
-          cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/AI-Remote-Control-GPT-Operator-Console-Code105.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/AI-Remote-Control-GPT-Operator-Console-Code106.apk
           cd artifacts
-          sha256sum AI-Remote-Control-GPT-Operator-Console-Code105.apk > AI-Remote-Control-GPT-Operator-Console-Code105.apk.sha256
+          sha256sum AI-Remote-Control-GPT-Operator-Console-Code106.apk > AI-Remote-Control-GPT-Operator-Console-Code106.apk.sha256
       - name: Build instrumentation APK with the same signing identity
         working-directory: android
         env:
@@ -213,31 +213,31 @@ jobs:
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am start -W -n com.example.airemote.dev/com.example.airemote.MainActivity
-            adb shell am instrument -w -r -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/Code105-device-test.log
-            adb logcat -d -s Code104Lab:I > artifacts/Code105-device-input.log || true
-            for screen in home journal settings training lab; do if adb shell run-as com.example.airemote.dev test -s "cache/snowden-ui-evidence/$screen.png"; then adb exec-out run-as com.example.airemote.dev cat "cache/snowden-ui-evidence/$screen.png" > "artifacts/Code105-device-$screen.png"; fi; done
-            grep -F 'OK (1 test)' artifacts/Code105-device-test.log
-            ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' artifacts/Code105-device-test.log
+            adb shell am instrument -w -r -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/Code106-device-test.log
+            adb logcat -d -s Code104Lab:I > artifacts/Code106-device-input.log || true
+            for screen in home journal settings training lab; do if adb shell run-as com.example.airemote.dev test -s "cache/snowden-ui-evidence/$screen.png"; then adb exec-out run-as com.example.airemote.dev cat "cache/snowden-ui-evidence/$screen.png" > "artifacts/Code106-device-$screen.png"; fi; done
+            grep -F 'OK (1 test)' artifacts/Code106-device-test.log
+            ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' artifacts/Code106-device-test.log
       - name: Preserve Android execution evidence even if failed
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: code105-device-test-evidence
+          name: code106-device-test-evidence
           if-no-files-found: warn
           path: |
-            artifacts/Code105-device-*.log
-            artifacts/Code105-device-*.png
+            artifacts/Code106-device-*.log
+            artifacts/Code106-device-*.png
       - name: Publish verified Samsung candidate (not production-ready)
         uses: actions/upload-artifact@v4
         with:
-          name: ai-remote-control-operator-console-code105
+          name: ai-remote-control-operator-console-code106
           retention-days: 14
           if-no-files-found: error
           path: |
-            artifacts/AI-Remote-Control-GPT-Operator-Console-Code105.apk
-            artifacts/AI-Remote-Control-GPT-Operator-Console-Code105.apk.sha256
-            artifacts/Code105-upgrade-verification.json
-            artifacts/Code105-device-test.log
+            artifacts/AI-Remote-Control-GPT-Operator-Console-Code106.apk
+            artifacts/AI-Remote-Control-GPT-Operator-Console-Code106.apk.sha256
+            artifacts/Code106-upgrade-verification.json
+            artifacts/Code106-device-test.log
       - name: Erase private signing key
         if: always()
         shell: bash

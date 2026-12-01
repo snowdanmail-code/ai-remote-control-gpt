@@ -28,7 +28,8 @@ class T051ActionLabActivity : Activity() {
     private lateinit var checkTarget: Button
     private lateinit var status: TextView
     private lateinit var batchStatus: TextView
-    private lateinit var batchButton: Button
+    private var batchButton: Button? = null
+    private val extendedDiagnostics get() = intent.getBooleanExtra("EXTENDED_DIAGNOSTICS", false)
     private val batchScenarios = listOf(T051LabScenario.CHECK_OK, T051LabScenario.RAISE_REJECTED, T051LabScenario.MISSING_RECEIPT)
     private val batchReports = mutableListOf<T051LabReport>()
     private var batchRunning = false
@@ -168,7 +169,9 @@ class T051ActionLabActivity : Activity() {
             setTextColor(Color.rgb(252, 166, 160))
             root.addView(this)
         }
-        batchButton = button("Запустить диагностику") { startBatch() }
+        if (!extendedDiagnostics) {
+            batchButton = button("Запустить диагностику") { startBatch() }
+        }
         batchStatus = TextView(this).apply {
             textSize = 15f
             setTextColor(Color.rgb(142, 204, 245))
@@ -179,7 +182,7 @@ class T051ActionLabActivity : Activity() {
             OperatorStopStore.stop(applicationContext)
             stopExtended()
         }
-        button("Сохранить отчёт (JSON)") { exportBatch() }
+        if (!extendedDiagnostics) button("Сохранить отчёт (JSON)") { exportBatch() }
         heading("Результаты · локальные проверки без сети и внешних приложений", 13f)
         output = TextView(this).apply {
             textSize = 13f
@@ -209,7 +212,7 @@ class T051ActionLabActivity : Activity() {
         }
         batchRunning = true
         batchOutcome = "RUNNING"
-        batchButton.isEnabled = false
+        batchButton?.isEnabled = false
         batchIndex = 0
         launchBatchScenario()
     }
@@ -226,17 +229,18 @@ class T051ActionLabActivity : Activity() {
         batchRunning = false
         batchOutcome = outcome
         batchElapsedMs = SystemClock.elapsedRealtime() - batchStartedAtMs
-        batchButton.isEnabled = true
+        batchButton?.isEnabled = true
         batchStatus.text = "Результат: $outcome · завершено ${batchReports.size}/${batchScenarios.size}"
-        if (outcome != "STOPPED" && intent.getBooleanExtra("EXTENDED_DIAGNOSTICS", false)) {
-            startExtended()
+        if (extendedDiagnostics) {
+            if (outcome == "STOPPED") saveUnifiedReport()
+            else startExtended()
         }
     }
 
     private fun startExtended() {
         extendedRunning = true
         extendedOutcome = "RUNNING"
-        batchButton.isEnabled = false
+        batchButton?.isEnabled = false
         extended = SnowdenDiagnosticSuite(applicationContext,
             stillSafe = { T051LabSession.machine.currentToken() == batchToken &&
                 OperatorStopStore.isStopped(this) && !FrameStore.isCapturing },
@@ -246,8 +250,9 @@ class T051ActionLabActivity : Activity() {
                 else {
                     extendedRunning = false
                     extendedOutcome = "COMPLETED"
-                    batchButton.isEnabled = true
-                    batchStatus.text = "Проверки завершены. Результаты и пропуски есть в отчёте."
+                    batchButton?.isEnabled = true
+                    batchStatus.text = "Проверки завершены. Отчёт доступен в журнале."
+                    saveUnifiedReport()
                 }
             }).also { it.start() }
     }
@@ -257,8 +262,9 @@ class T051ActionLabActivity : Activity() {
         extended?.stop()
         extendedRunning = false
         extendedOutcome = "STOPPED"
-        batchButton.isEnabled = true
-        batchStatus.text = "Диагностика остановлена. Доступен частичный отчёт."
+        batchButton?.isEnabled = true
+        batchStatus.text = "Диагностика остановлена. Частичный отчёт доступен в журнале."
+        saveUnifiedReport()
     }
 
     private fun advanceBatch() {
@@ -293,6 +299,23 @@ class T051ActionLabActivity : Activity() {
             batchStatus.text = "Сначала завершите лабораторную диагностику."
             return
         }
+        pendingExport = reportJson()
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "snowden-lab-diagnostics.json")
+        }, 610)
+    }
+
+    private fun saveUnifiedReport() {
+        try {
+            SnowdenDiagnosticReport.save(this, reportJson())
+        } catch (_: java.io.IOException) {
+            batchStatus.text = "Ошибка сохранения отчёта. Запустите диагностику повторно."
+        }
+    }
+
+    private fun reportJson(): String {
         val results = org.json.JSONArray()
         batchReports.forEachIndexed { index, report ->
             results.put(org.json.JSONObject()
@@ -302,23 +325,21 @@ class T051ActionLabActivity : Activity() {
                 .put("events", org.json.JSONArray(report.events))
                 .put("input_trace", org.json.JSONArray(inputTraceReports.getOrElse(index) { emptyList() })))
         }
-        pendingExport = org.json.JSONObject()
+        return org.json.JSONObject()
             .put("schema", "snowden.lab.batch.v2")
             .put("scope", if (extended == null) "synthetic_local_only_no_cloud_no_external_apps"
                 else "isolated_lab_and_system_checks")
             .put("outcome", batchOutcome)
-            .put("duration_ms", batchElapsedMs)
+            .put("duration_ms", if (extended == null) batchElapsedMs else
+                SystemClock.elapsedRealtime() - batchStartedAtMs)
+            .put("generated_at_epoch_ms", System.currentTimeMillis())
             .put("android_api", android.os.Build.VERSION.SDK_INT)
             .put("app_version", packageManager.getPackageInfo(packageName, 0).versionName)
             .put("expected_count", batchScenarios.size)
             .put("results", results)
             .put("system_outcome", extendedOutcome)
             .put("system_results", extended?.results() ?: org.json.JSONArray()).toString(2)
-        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/json"
-            putExtra(Intent.EXTRA_TITLE, "snowden-lab-diagnostics.json")
-        }, 610)
+
     }
 
     @Deprecated("Activity document export")

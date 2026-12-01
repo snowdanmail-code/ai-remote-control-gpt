@@ -82,7 +82,7 @@ class ActionControlIntegrationTest(unittest.TestCase):
     def test_ui_and_versioning(self):
         ui = (SRC / "MainActivity.kt").read_text()
         self.assertIn("ПРОВЕРКА РЕАЛЬНЫХ КНОПОК", ui)
-        self.assertRegex(ui, r"v2\.14\.(?:3[1-9]|[4-9][0-9])")
+        self.assertIn('packageManager.getPackageInfo(packageName, 0).versionName', ui)
 
 
 if __name__ == "__main__": unittest.main()
