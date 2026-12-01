@@ -70,7 +70,7 @@ class AndroidIncidentWiringTest(unittest.TestCase):
         self.assertLess(code.index('strategy.decide(obs)'),
                         code.index('DecisionDeadlineGate.assess('))
         self.assertLess(code.index('DecisionDeadlineGate.assess('),
-                        code.index('transport.submit(commandId'))
+                        code.index('transport.submitWithVerifiedAmount('))
 
 
 if __name__ == '__main__':

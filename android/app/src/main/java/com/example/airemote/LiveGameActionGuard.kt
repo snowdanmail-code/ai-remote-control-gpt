@@ -36,7 +36,9 @@ data class LiveCommand(
     val stateFingerprint: String,
     val createdMs: Long,
     val sourceCapturedAtMs: Long = createdMs,
-    val expectedWindowGeneration: Long = -1L
+    val expectedWindowGeneration: Long = -1L,
+    val verifiedWagerChips: Long? = null,
+    val verifiedWagerDeadlineMs: Long? = null
 )
 
 /** Block duplicate dispatch even when Android callback or network response is delayed. */

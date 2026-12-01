@@ -325,6 +325,56 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         OnDeviceLiveActionControl.stop()
     }
 
+    private var betEditor: OneWinBetEditorContinuation? = null
+
+    internal fun offerVerifiedBetEditor(snapshot: OneWinRecordedUiSnapshot) {
+        main.post {
+            val editor = betEditor ?: return@post
+            val command = editor.command
+            val now = SystemClock.elapsedRealtime()
+            val pending = OnDeviceLiveActionControl.guard.pendingCommandForEffect()
+            val deadline = OnDeviceLiveActionControl.guard.pendingResultDeadline(command.id) ?: return@post
+            if (OnDeviceOneWinRecordedTableUi.current(now) != snapshot) return@post
+            val origin = FrameStore.windowOrigin ?: return@post
+            val rootPackage = rootInActiveWindow?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootPackage, now)
+            val root = LiveForegroundProbe.snapshot()
+            if (OperatorStopStore.isStopped(applicationContext) || !FrameStore.isCapturing ||
+                FrameStore.captureEpoch != command.captureEpoch || !LiveGamePermissionGate.permitted() ||
+                LiveGamePermissionGate.packageName() != editor.packageName ||
+                rootPackage != editor.packageName || root?.packageName != editor.packageName ||
+                root.windowGeneration != command.expectedWindowGeneration ||
+                origin.observedPackage != editor.packageName || origin.captureEpoch != command.captureEpoch ||
+                origin.windowGeneration != command.expectedWindowGeneration || !origin.safeForLocalDiagnostics)
+                return@post
+            val metrics = resources.displayMetrics
+            if (metrics.widthPixels != editor.displayWidth || metrics.heightPixels != editor.displayHeight)
+                return@post
+            val target = editor.consume(snapshot, pending?.id, now, deadline) ?: return@post
+            betEditor = null
+            val x = (target.centerX().toLong() * editor.displayWidth / 1000L).toFloat()
+            val y = (target.centerY().toLong() * editor.displayHeight / 1000L).toFloat()
+            val overlay = params
+            if (overlay != null && stopOverlay != null &&
+                x >= overlay.x && x < overlay.x + overlay.width &&
+                y >= overlay.y && y < overlay.y + overlay.height) return@post
+            if (OperatorStopStore.isStopped(applicationContext) || !LiveGamePermissionGate.permitted() ||
+                FrameStore.captureEpoch != command.captureEpoch ||
+                OnDeviceLiveActionControl.guard.pendingCommandForEffect()?.id != command.id ||
+                rootInActiveWindow?.packageName?.toString() != editor.packageName) return@post
+
+            val path = Path().apply { moveTo(x, y) }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
+            val submitted = dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    OnDeviceAutonomousRuntime.stop("Android отменил подтверждение суммы")
+                }
+            }, main)
+            if (!submitted) OnDeviceAutonomousRuntime.stop("Android отклонил подтверждение суммы")
+        }
+    }
+
     internal fun dispatchVerifiedTap(command: LiveCommand, area: VerifiedTapArea, onAccepted: (Boolean) -> Unit) {
         main.post {
             val now = SystemClock.elapsedRealtime()
@@ -389,6 +439,12 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
             val submitted = dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if (command.verifiedWagerChips != null &&
+                        OnDeviceLiveActionControl.guard.pendingCommandForEffect()?.id == command.id) {
+                        betEditor = OneWinBetEditorContinuation(
+                            command, area.foregroundPackage, area.screenWidth, area.screenHeight,
+                            SystemClock.elapsedRealtime())
+                    }
                     // OS dispatch completion != action accepted by the game.
                     // Wait for a separate fresh, verified game-state observation.
                     OnDeviceIncidentRecorder.record(applicationContext,
@@ -1164,9 +1220,15 @@ object LiveInputCoordinator {
         view: VerifiedLiveView,
         tap: VerifiedTapArea,
         nowMs: Long,
+        verifiedAmountChips: Long? = null,
+        turnDeadlineMs: Long? = null,
         acknowledgement: (Boolean) -> Unit
     ): LiveCommandStatus {
         val service = LiveForegroundProbe.activeService() ?: return LiveCommandStatus.REFUSED
+        val sizedAction = desired == LiveAction.BET || desired == LiveAction.RAISE
+        if (sizedAction && (verifiedAmountChips == null || verifiedAmountChips <= 0L ||
+                turnDeadlineMs == null || turnDeadlineMs - nowMs < 160L))
+            return LiveCommandStatus.REFUSED
         if (!LiveGamePermissionGate.permitted() ||
             OperatorStopStore.isStopped(context) ||
             OnDeviceOneWinPreSeatScanner.active())
@@ -1200,7 +1262,8 @@ object LiveInputCoordinator {
         if (initial != LiveCommandStatus.READY_TO_DISPATCH) return initial
         val command = LiveCommand(id, view.handKey, desired, view.captureEpoch,
             view.frameSequence, view.stateFingerprint, nowMs, view.capturedAtMs,
-                    evidence.windowGeneration)
+            evidence.windowGeneration, verifiedAmountChips.takeIf { sizedAction },
+            turnDeadlineMs.takeIf { sizedAction })
         service.dispatchVerifiedTap(command, tap, acknowledgement)
         return initial
     }

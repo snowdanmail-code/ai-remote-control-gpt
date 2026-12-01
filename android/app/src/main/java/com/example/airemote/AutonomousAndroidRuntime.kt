@@ -10,8 +10,14 @@ private class VerifiedAndroidTransport(private val context: Context) : Autonomou
     private val main = Handler(Looper.getMainLooper())
 
     override fun submit(id: String, action: LiveAction, view: VerifiedLiveView,
-                        tap: VerifiedTapArea, nowMs: Long): LiveCommandStatus {
-        val result = LiveInputCoordinator.requestVerifiedAction(context, id, action, view, tap, nowMs) { accepted ->
+                        tap: VerifiedTapArea, nowMs: Long): LiveCommandStatus =
+        submitWithVerifiedAmount(id, action, view, tap, nowMs, null, nowMs)
+
+    override fun submitWithVerifiedAmount(id: String, action: LiveAction, view: VerifiedLiveView,
+                                         tap: VerifiedTapArea, nowMs: Long,
+                                         amountChips: Long?, turnDeadlineMs: Long): LiveCommandStatus {
+        val result = LiveInputCoordinator.requestVerifiedAction(context, id, action, view, tap, nowMs,
+            amountChips, turnDeadlineMs) { accepted ->
             // Android accepting a gesture is separate from the game's result.
             if (!accepted) OnDeviceAutonomousRuntime.stop("Android отклонил жест")
         }

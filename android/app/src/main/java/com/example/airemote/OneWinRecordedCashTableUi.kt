@@ -24,7 +24,8 @@ data class OneWinRecordedTableUiReading(
     val panel: OneWinRecordedTablePanel,
     val actions: List<OneWinRecordedActionLabel> = emptyList(),
     val proposedStakeCents: Long? = null,
-    val evidence: String = ""
+    val evidence: String = "",
+    val confirmationBox: NormalizedTextBox? = null
 ) {
     // Deliberately no gesture / transaction authority.
     val authorizesGesture: Boolean get() = false
@@ -60,7 +61,7 @@ object OneWinRecordedCashTableUi {
             it.box.centerX() in 20..990 &&
             it.text.length in 1..65 }
 
-    private fun observedBetEditor(lines: List<PositionedOcrLine>): Long? {
+    private fun observedBetEditor(lines: List<PositionedOcrLine>): Pair<Long, NormalizedTextBox>? {
         val controls = bottom(lines)
         fun has(word: String, from: Int, to: Int) = controls.any {
             clean(it.text) == word && it.box.centerX() in from..to
@@ -68,8 +69,10 @@ object OneWinRecordedCashTableUi {
         if (!has("мин", 30, 180) || !has("1/2", 150, 350) ||
             !has("банк", 320, 530) || !has("макс", 490, 690)) return null
         val confirm = controls.filter {
-            clean(it.text).startsWith("подтвердить") &&
-                it.box.centerX() in 665..990
+            val label = clean(it.text)
+            val hasConfirmLabel = confirmLabel.containsMatchIn(label) &&
+                (confirmLabel.matches(label) || amountAfter(label) != null)
+            hasConfirmLabel && it.box.centerX() in 665..990
         }.singleOrNull() ?: return null
         // Tesseract may place "Подтвердить" and "0.08 $" in separate lines.
         val inside = controls.filter {
@@ -77,18 +80,19 @@ object OneWinRecordedCashTableUi {
                 kotlin.math.abs(it.box.centerY() - confirm.box.centerY()) <= 48
         }
         val numbers = inside.mapNotNull { amountAfter(it.text) }.distinct()
-        return numbers.singleOrNull()
+        return numbers.singleOrNull()?.let { it to confirm.box }
     }
 
     fun read(lines: List<PositionedOcrLine>): OneWinRecordedTableUiReading {
         if (lines.size !in 3..150) return OneWinRecordedTableUiReading(
             OneWinRecordedTablePanel.UNKNOWN, evidence = "Нет достоверных строк OCR")
         val controls = bottom(lines)
-        val editorAmount = observedBetEditor(lines)
-        if (editorAmount != null) return OneWinRecordedTableUiReading(
+        val editor = observedBetEditor(lines)
+        if (editor != null) return OneWinRecordedTableUiReading(
             OneWinRecordedTablePanel.BET_SIZE_EDITOR,
-            proposedStakeCents = editorAmount,
-            evidence = "Мин / 1/2 / Банк / Макс / Подтвердить")
+            proposedStakeCents = editor.first,
+            evidence = "Мин / 1/2 / Банк / Макс / Подтвердить",
+            confirmationBox = editor.second)
         // A partly recognized bet editor must NOT be mistaken for legal turn
         // actions (for example, its "Банк" and "Мин" are not bets).
         if (controls.any { clean(it.text).startsWith("подтвердить") ||
@@ -144,6 +148,12 @@ class OneWinRecordedTableUiConsistency(private val maxGapMs: Long = 5_000L) {
     private var previous: OneWinRecordedTableUiReading? = null
     fun reset() { last = null; previous = null }
 
+    private fun sameConfirmationArea(a: NormalizedTextBox?, b: NormalizedTextBox?): Boolean {
+        if (a == null || b == null) return a == b
+        return kotlin.math.abs(a.centerX() - b.centerX()) <= 10 &&
+            kotlin.math.abs(a.centerY() - b.centerY()) <= 10
+    }
+
     @Synchronized fun observe(ticket: OcrFrameTicket,
                               reading: OneWinRecordedTableUiReading):
         OneWinRecordedTableUiReading {
@@ -160,7 +170,8 @@ class OneWinRecordedTableUiConsistency(private val maxGapMs: Long = 5_000L) {
             reading.panel == q.panel &&
             reading.actions.map { it.action to it.amountCents } ==
                 q.actions.map { it.action to it.amountCents } &&
-            reading.proposedStakeCents == q.proposedStakeCents
+            reading.proposedStakeCents == q.proposedStakeCents &&
+            sameConfirmationArea(reading.confirmationBox, q.confirmationBox)
         last = ticket
         previous = reading
         return if (stable) reading else OneWinRecordedTableUiReading(

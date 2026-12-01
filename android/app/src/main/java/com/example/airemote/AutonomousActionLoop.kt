@@ -54,6 +54,10 @@ fun interface AutonomousStrategy {
 interface AutonomousTransport {
     fun submit(id: String, action: LiveAction, view: VerifiedLiveView,
                tap: VerifiedTapArea, nowMs: Long): LiveCommandStatus
+    fun submitWithVerifiedAmount(id: String, action: LiveAction, view: VerifiedLiveView,
+                                 tap: VerifiedTapArea, nowMs: Long, amountChips: Long?,
+                                 turnDeadlineMs: Long): LiveCommandStatus =
+        submit(id, action, view, tap, nowMs)
     fun observe(view: VerifiedLiveView, nowMs: Long): LiveCommandStatus
     fun stop()
 }
@@ -262,7 +266,9 @@ class AutonomousActionLoop(
         val commandId = "auto-${view.captureEpoch}-${view.frameSequence}-$commandCounter"
         // Remember before submission: a timeout or failed callback must never cause an automatic retry.
         usedTurns.add(turnUnique)
-        val submitted = transport.submit(commandId, decision.action, view, tap, updatedNow)
+        val submitted = transport.submitWithVerifiedAmount(
+            commandId, decision.action, view, tap, updatedNow, decision.amountChips,
+            view.capturedAtMs + requireNotNull(obs.timerRemainingMs))
         if (submitted != LiveCommandStatus.READY_TO_DISPATCH &&
             submitted != LiveCommandStatus.AWAITING_CONFIRMATION) {
             return block("Android отклонил команду")
