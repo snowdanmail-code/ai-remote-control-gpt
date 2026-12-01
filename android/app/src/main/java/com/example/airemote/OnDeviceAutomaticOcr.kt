@@ -127,6 +127,7 @@ object OnDeviceAutomaticOcr {
                             OnDeviceOneWinVisualEffects.publishTurn(ticket, fusedAt, fused,
                                 FrameStore.confirmedTurnVisual, actions)
                         }
+                        if (fusedPublished) OnDeviceAuthorizedPlayerCycle.offerCapture(app, frame, ticket)
                         if (fusedPublished && fused != null && !OperatorStopStore.isStopped(app)) {
                             OnDeviceOneWinVisualEffects.observer.observe(
                                 OnDeviceLiveActionControl.guard.pendingCommandForEffect()?.id,
