@@ -35,6 +35,15 @@ class OperatorAuthorizationSourceTest(unittest.TestCase):
         self.assertIn('LiveGamePermissionGate.permitted()', src)
         self.assertIn('OperatorStopStore.isStopped(context)', src)
 
+    def test_unverified_buy_in_cannot_dispatch_a_debit(self):
+        service = (BASE / 'LiveGestureAccessibilityService.kt').read_text()
+        buy_in = service.split('internal fun offerOneWinBuyInNavigation(', 1)[1]
+        buy_in = buy_in.split('internal fun offerOneWinVacantSeatEntry(', 1)[0]
+        guard = buy_in.index('if (ticket.purpose == OneWinBuyInTapPurpose.CONFIRM_OK ||')
+        self.assertLess(guard, buy_in.index('reject(); return@post', guard))
+        self.assertLess(buy_in.index('reject(); return@post', guard),
+                        buy_in.index('dispatchGesture(gesture'))
+
     def test_authorization_requires_recent_non_system_app(self):
         src = (BASE / 'OperatorAutomationAuthorization.kt').read_text()
         self.assertIn('MAX_RECENT_PACKAGE_AGE_MS: Long = 20_000L', src)

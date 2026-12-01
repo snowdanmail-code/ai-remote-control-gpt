@@ -735,7 +735,11 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         main.post {
             fun reject() { finished(false) }
             val now = SystemClock.elapsedRealtime()
-            if (!OnDeviceOneWinPreSeatScanner.buyInTicketMatches(ticket, now) ||
+            // OCR amounts and operator consent cannot establish that a debit
+            // is for play chips. A trusted provider must attest that before
+            // this transport can support CONFIRM_OK.
+            if (ticket.purpose == OneWinBuyInTapPurpose.CONFIRM_OK ||
+                !OnDeviceOneWinPreSeatScanner.buyInTicketMatches(ticket, now) ||
                 !FrameStore.isCapturing ||
                 OperatorStopStore.isStopped(applicationContext) ||
                 CaptureObservationMode.isSpectator() ||
