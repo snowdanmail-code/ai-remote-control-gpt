@@ -82,6 +82,27 @@ fun main() {
         check(t.sent==1 && t.stops >= 1)
         check(loop.onVerifiedObservation(obs(later),5170,false,true,true).state==AutoLoopState.BLOCKED_UNCERTAIN)
     }
+    test("missing result expires without a new frame or retry") {
+        val (loop, transport) = setup()
+        check(loop.arm(true, true))
+        val pending = loop.onVerifiedObservation(obs(), 1100, false, true, true)
+        val id = checkNotNull(pending.commandId)
+        check(transport.guard.pendingResultDeadline(id) == 5100L)
+        check(!transport.guard.expireUnconfirmedResult(id, 5099))
+        check(!transport.guard.expireUnconfirmedResult("old-command", 5100))
+        check(transport.guard.expireUnconfirmedResult(id, 5100))
+        check(transport.guard.pendingCommandForEffect() == null)
+        check(loop.onResultTimeout(id, 5100).state == AutoLoopState.BLOCKED_UNCERTAIN)
+        check(loop.onVerifiedObservation(obs(), 5110, false, true, true).state == AutoLoopState.BLOCKED_UNCERTAIN)
+        check(transport.sent == 1)
+    }
+    test("expired queued dispatch cannot send a gesture") {
+        val guard = LiveGameActionGuard()
+        check(guard.armByOperator())
+        check(guard.begin("queued", LiveAction.CHECK, v, 1100, true) == LiveCommandStatus.READY_TO_DISPATCH)
+        check(guard.expireUnconfirmedResult("queued", 5100))
+        check(!guard.claimDispatch("queued"))
+    }
     test("loss of observation after dispatch halts") {
         val (loop,t)=setup();loop.arm(true,true)
         loop.onVerifiedObservation(obs(),1100,false,true,true)

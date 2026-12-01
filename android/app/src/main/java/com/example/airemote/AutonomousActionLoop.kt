@@ -142,6 +142,12 @@ class AutonomousActionLoop(
         return current
     }
 
+    @Synchronized fun onResultTimeout(commandId: String, nowMs: Long): AutonomousLoopResult {
+        if (!armed || abortRequested || pendingCommand != commandId) return current
+        log(IncidentCode.COMMAND_UNCERTAIN, IncidentSeverity.ERROR, nowMs = nowMs)
+        return block("Игра не подтвердила действие в пределах срока", true)
+    }
+
     @Synchronized fun onVerifiedObservation(
         obs: AutonomousObservation?, nowMs: Long,
         operatorStopped: Boolean, captureActive: Boolean,

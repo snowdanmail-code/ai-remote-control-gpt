@@ -85,9 +85,22 @@ class LiveGameActionGuard(private val maximumFrameAgeMs: Long = 1_600L,
 
     /** Exactly one dispatch ticket; gesture dispatch must check durable STOP again. */
     @Synchronized fun claimDispatch(id: String): Boolean {
-        if (emergencyStopped || pending?.id != id || pendingSent) return false
+        if (emergencyStopped || pending?.id != id || pendingSent ||
+            currentStatus != LiveCommandStatus.READY_TO_DISPATCH) return false
         pendingSent = true
         currentStatus = LiveCommandStatus.AWAITING_CONFIRMATION
+        return true
+    }
+
+    /** Deadline and command ID are bound to this dispatch, not the current screen. */
+    @Synchronized fun pendingResultDeadline(id: String): Long? =
+        pending?.takeIf { !emergencyStopped && it.id == id }
+            ?.let { it.createdMs + acknowledgementTimeoutMs }
+
+    @Synchronized fun expireUnconfirmedResult(id: String, nowMs: Long): Boolean {
+        val deadline = pendingResultDeadline(id) ?: return false
+        if (nowMs < deadline) return false
+        currentStatus = LiveCommandStatus.UNCERTAIN
         return true
     }
 
@@ -95,11 +108,8 @@ class LiveGameActionGuard(private val maximumFrameAgeMs: Long = 1_600L,
     @Synchronized fun observe(view: VerifiedLiveView, nowMs: Long): LiveCommandStatus {
         val command = pending ?: return LiveCommandStatus.REFUSED
         if (emergencyStopped) return LiveCommandStatus.REFUSED
-        if (nowMs - command.createdMs > acknowledgementTimeoutMs) {
-            // No automatic retry: uncertain means the tap might have happened.
-            currentStatus = LiveCommandStatus.UNCERTAIN
-            return currentStatus
-        }
+        // An uncertain tap may have reached the game. It must not be retried.
+        if (expireUnconfirmedResult(command.id, nowMs)) return currentStatus
         if (!pendingSent) return LiveCommandStatus.READY_TO_DISPATCH
         if (!view.foregroundVerified || !view.stageVerified ||
             view.captureEpoch != command.captureEpoch || view.handKey != command.handKey ||
@@ -120,7 +130,7 @@ class LiveGameActionGuard(private val maximumFrameAgeMs: Long = 1_600L,
     /** Read-only current command for an independently authenticated effect
      * receipt. Never exposes a new dispatch capability. */
     @Synchronized fun pendingCommandForEffect(): LiveCommand? =
-        pending?.takeIf { pendingSent && !emergencyStopped }
+        pending?.takeIf { pendingSent && !emergencyStopped && currentStatus == LiveCommandStatus.AWAITING_CONFIRMATION }
 
     /** Explicit operator reset after checking real game; never automated after timeout. */
     @Synchronized fun operatorResetAfterInspection() {

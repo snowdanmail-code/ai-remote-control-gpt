@@ -1,17 +1,27 @@
 package com.example.airemote
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 
 /** Android adapter: the only transport is the existing verified Accessibility dispatcher. */
 private class VerifiedAndroidTransport(private val context: Context) : AutonomousTransport {
+    private val main = Handler(Looper.getMainLooper())
+
     override fun submit(id: String, action: LiveAction, view: VerifiedLiveView,
-                        tap: VerifiedTapArea, nowMs: Long): LiveCommandStatus =
-        LiveInputCoordinator.requestVerifiedAction(context, id, action, view, tap, nowMs) { accepted ->
-            // Submission to the OS is NOT a confirmed game action.
-            // A failure is terminal, never a reason to blindly send another tap.
+                        tap: VerifiedTapArea, nowMs: Long): LiveCommandStatus {
+        val result = LiveInputCoordinator.requestVerifiedAction(context, id, action, view, tap, nowMs) { accepted ->
+            // Android accepting a gesture is separate from the game's result.
             if (!accepted) OnDeviceAutonomousRuntime.stop("Android отклонил жест")
         }
+        OnDeviceLiveActionControl.guard.pendingResultDeadline(id)?.let { deadline ->
+            main.postDelayed({
+                OnDeviceAutonomousRuntime.expireResult(id, SystemClock.elapsedRealtime())
+            }, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        }
+        return result
+    }
     override fun observe(view: VerifiedLiveView, nowMs: Long): LiveCommandStatus =
         OnDeviceLiveActionControl.guard.observe(view, nowMs)
     override fun stop() { OnDeviceLiveActionControl.stop() }
@@ -158,6 +168,14 @@ object OnDeviceAutonomousRuntime {
         // IMPORTANT: this is only a visual hint. Forwarding null to the action loop
         // could falsely fail an already dispatched command awaiting game confirmation.
         // Only acceptVerifiedObservation can confirm or refute a live action.
+    }
+
+    /** A stopped or replaced command cannot affect the next controller. */
+    @Synchronized fun expireResult(commandId: String, nowMs: Long) {
+        val loop = controller ?: return
+        if (!OnDeviceLiveActionControl.guard.expireUnconfirmedResult(commandId, nowMs)) return
+        val terminal = loop.onResultTimeout(commandId, nowMs)
+        if (controller === loop) lastStatus = terminal
     }
 
     /** Called only by an independently authenticated, frame-bound game state producer. */
