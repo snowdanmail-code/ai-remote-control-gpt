@@ -216,12 +216,11 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            set -euo pipefail
             test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = '36'
-            bash tools/run_snowden_upgrade.sh \
-              upgrade/baseline/AI-Remote-Control-GPT-Operator-Console-Code105.apk \
-              android/app/build/outputs/apk/debug/app-debug.apk | tee artifacts/Code106-device-upgrade.log
-            adb shell pm clear com.example.airemote.dev | grep -Fx Success
+            bash tools/run_snowden_upgrade.sh upgrade/baseline/AI-Remote-Control-GPT-Operator-Console-Code105.apk android/app/build/outputs/apk/debug/app-debug.apk > artifacts/Code106-device-upgrade.log
+            grep -F 'Verified in-place upgrade 105 -> 106' artifacts/Code106-device-upgrade.log
+            adb shell pm clear com.example.airemote.dev > artifacts/Code106-device-reset.log
+            grep -Fx Success artifacts/Code106-device-reset.log
             adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am start -W -n com.example.airemote.dev/com.example.airemote.MainActivity
             adb shell am instrument -w -r -e class com.example.airemote.Code104LabDeviceTest com.example.airemote.dev.test/androidx.test.runner.AndroidJUnitRunner | tee artifacts/Code106-device-test.log
