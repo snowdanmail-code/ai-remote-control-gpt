@@ -7,7 +7,7 @@ import kotlin.math.abs
  * Rows and button anchors are derived only from visible labelled text, not
  * from hardcoded coordinates or imagined table profitability.
  *
- * Dollar amounts are represented in cents. A displayed "Бай-ин: 8$/20$"
+ * Display amounts are represented in hundredths. A displayed "Бай-ин: 8$/20$"
  * is an ALLOWED RANGE, not an amount paid or an approved transaction.
  */
 data class OneWinCashLobbyTable(
@@ -45,7 +45,6 @@ data class OneWinCashLobbyReading(
 object OneWinCashLobbyReadOnlyDiagnostics {
     private val buyIn = Regex("""(?iu)(?:бай\s*[- ]?\s*ин|buy\s*[- ]?\s*in|войти)""")
     private val seatPattern = Regex("""(?<!\d)\d{1,2}\s*/\s*\d{1,2}(?!\d)""")
-    private val pricePattern = Regex("""\d+(?:[.,]\d{1,2})?\s*\$\s*/\s*\d+(?:[.,]\d{1,2})?\s*\$?""")
 
     fun summarize(lines: List<PositionedOcrLine>,
                   scan: OneWinCashLobbyReading): String {
@@ -65,10 +64,12 @@ object OneWinCashLobbyReadOnlyDiagnostics {
         val seatCounters = valid.count {
             it.box.centerX() in 440..725 && seatPattern.containsMatchIn(it.text)
         }
-        val pricePairs = valid.count { pricePattern.containsMatchIn(it.text) }
+        val pricePairs = valid.count { it.box.centerX() >= 690 &&
+            (VirtualChipDisplayParser.parsePair(it.text) != null ||
+                VirtualChipDisplayParser.parsePair(buyIn.replaceFirst(it.text, "").trimStart(' ', ':', '=')) != null) }
         return "проверка: заголовок=${if (scan.headerVerified) "ДА" else "НЕТ"}; " +
             "метки Бай-ин=$anchors; Холдем=$holdEmTags; " +
-            "счётчики мест=$seatCounters; денежные пары=$pricePairs; " +
+            "счётчики мест=$seatCounters; пары сумм=$pricePairs; " +
             "строк=${lines.size}; кандидатов=${scan.tables.size}; " +
             "причина=${scan.reason}"
     }
@@ -77,10 +78,7 @@ object OneWinCashLobbyReadOnlyDiagnostics {
 object OneWinCashLobbyParser {
     private val ws = Regex("""\s+""")
     private val buyinLabel = Regex("""(?iu)(?:бай\s*[- ]?\s*ин|buy\s*[- ]?\s*in|войти)""")
-    private val buyinRange = Regex("""(?iu)([0-9]{1,5}(?:[.,][0-9]{1,2})?)\s*\$\s*/\s*([0-9]{1,5}(?:[.,][0-9]{1,2})?)\s*\$?""")
-    private val blindsRange = Regex("""(?iu)([0-9]{1,5}(?:[.,][0-9]{1,2})?)\s*\$\s*/\s*([0-9]{1,5}(?:[.,][0-9]{1,2})?)\s*\$""")
     private val players = Regex("""(?<!\d)([0-9]{1,2})\s*/\s*([0-9]{1,2})(?!\d)""")
-    private val meanPot = Regex("""(?iu)(?:средний\s+банк|average\s+pot)\s*[:=]?\s*([0-9]{1,7}(?:[.,][0-9]{1,2})?)\s*\$""")
     private val tableLabel = Regex("""(?iu)[\p{L}\p{N}][\p{L}\p{N}\s#_.-]{2,44}""")
 
     /** Find right-column OCR regions from independently read game labels on this frame. */
@@ -109,9 +107,9 @@ object OneWinCashLobbyParser {
         recovered: List<PositionedOcrLine>
     ): List<PositionedOcrLine> {
         val lines = recovered.filter { it.box.valid() && region.containsCenter(it.box) &&
-            (buyinLabel.containsMatchIn(it.text) || amountPair(it.text, buyinRange) != null) }
+            (buyinLabel.containsMatchIn(it.text) || amountPair(it.text) != null) }
         if (lines.count { buyinLabel.containsMatchIn(it.text) } != 1 ||
-            lines.count { amountPair(it.text, buyinRange) != null } != 1) return primary
+            lines.count { amountPair(it.text) != null } != 1) return primary
         val additions = lines.filterNot { line -> primary.any {
             region.containsCenter(it.box) && it.text.replace(ws, "") == line.text.replace(ws, "")
         } }
@@ -124,27 +122,12 @@ object OneWinCashLobbyParser {
     private val holdEmTag = Regex("""(?iu)(?:холдем|hold.?em)(?:\s+NL)?""")
     private val gameTag = Regex("""(?iu)(?:холдем|hold.?em|омаха|omaha)(?:\s+(?:NL|PL))?""")
 
-    private fun money(raw: String): Long? {
-        if (!Regex("""[0-9]{1,7}(?:[.,][0-9]{1,2})?""").matches(raw)) return null
-        val parts = raw.replace(',', '.').split('.')
-        val whole = parts[0].toLongOrNull() ?: return null
-        val fractional = when (parts.size) {
-            1 -> 0L
-            2 -> when (parts[1].length) {
-                1 -> parts[1].toLongOrNull()?.times(10L)
-                2 -> parts[1].toLongOrNull()
-                else -> null
-            }
-            else -> null
-        } ?: return null
-        return (whole * 100L + fractional).takeIf { it in 1L..999_999_999L }
-    }
+    private val meanPot = Regex("""(?iu)^(?:средний\s+банк|average\s+pot)\s*[:=]?\s*(.+)$""")
 
-    private fun amountPair(raw: String, regex: Regex): Pair<Long, Long>? {
-        val m = regex.find(raw) ?: return null
-        val first = money(m.groupValues[1]) ?: return null
-        val last = money(m.groupValues[2]) ?: return null
-        return (first to last).takeIf { it.first <= it.second }
+    private fun amountPair(raw: String): Pair<Long, Long>? {
+        val amount = buyinLabel.replaceFirst(raw, "").trimStart(' ', ':', '=')
+        return VirtualChipDisplayParser.parsePair(amount)
+            ?.takeIf { (first, last) -> first > 0 && first <= last }
     }
 
     /**
@@ -202,20 +185,20 @@ object OneWinCashLobbyParser {
             val right = row.filter { it.box.centerX() >= 690 }
             val rangeTokens = right.distinct()
                 .filter { it.box.centerY() in (anchor.box.centerY()-12)..(anchor.box.centerY()+36) }
-                .mapNotNull { line -> amountPair(line.text, buyinRange)?.let { it to line } }
+                .mapNotNull { line -> amountPair(line.text)?.let { it to line } }
             val buyin = when {
                 rangeTokens.size == 1 -> rangeTokens.single().first
                 rangeTokens.isNotEmpty() -> null
                 else -> {
                     // Split OCR: price is a separate line directly under 'Бай-ин'.
                     right.filter { it.box.centerY() in anchor.box.centerY()..(anchor.box.centerY() + 35) }
-                        .mapNotNull { amountPair(it.text, buyinRange) }
+                        .mapNotNull { amountPair(it.text) }
                         .singleOrNull()
                 }
             } ?: continue
 
             val blind = right.mapNotNull { l ->
-                amountPair(l.text, blindsRange)?.takeIf { l.box.centerY() > anchor.box.centerY() + 38 }
+                amountPair(l.text)?.takeIf { l.box.centerY() > anchor.box.centerY() + 38 }
             }.singleOrNull() ?: continue
             if (blind.first == 0L || blind.first >= blind.second) continue
             val seats = row.mapNotNull { l ->
@@ -228,7 +211,7 @@ object OneWinCashLobbyParser {
                 .singleOrNull() ?: continue
             if (seats.first !in 0..10 || seats.second !in 2..10 ||
                 seats.first > seats.second) continue
-            val average = row.mapNotNull { meanPot.find(it.text)?.groupValues?.get(1)?.let(::money) }
+            val average = row.mapNotNull { meanPot.find(it.text)?.groupValues?.get(1)?.let(VirtualChipDisplayParser::parseHundredths) }
                 .singleOrNull()
 
             // One named table on the left, above the average-pot label.

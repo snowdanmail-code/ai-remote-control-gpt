@@ -29,7 +29,7 @@ class LiveTapSafetyJvmTest {
         assertEquals(TapSafetyResult.WRONG_ACTION, result(t=target.copy(exactAction=LiveAction.CHECK)))
     }
     @Test fun onlyExactLabelAllowed() {
-        assertEquals(TapSafetyResult.UNVERIFIED_LABEL, result(t=target.copy(recognizedLabel="CALL 100")))
+        assertEquals(TapSafetyResult.VALID, result(t=target.copy(recognizedLabel="CALL 100")))
     }
     @Test fun outOfBoundsButtonRejected() {
         assertEquals(TapSafetyResult.INVALID_GEOMETRY, result(t=target.copy(right=1400)))

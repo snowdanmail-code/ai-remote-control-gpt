@@ -244,20 +244,20 @@ class MainActivity : Activity() {
         // a bankroll screenshot or substituted by GPT.
         label("1WIN — КЭШ-ИГРЫ: ВЫБОР СТОЛА ПО ЗАДАННЫМ ЛИМИТАМ")
         val savedTableLimits = OneWinCashLobbyLimitsStore.read(this)
-        fun moneyInDollars(cents: Long): String =
+        fun displayChipAmount(cents: Long): String =
             "${cents / 100}.${(cents % 100).toString().padStart(2, '0')}"
         val maxBigBlindEntry = EditText(this).apply {
-            hint = "Максимальный большой блайнд, $"
+            hint = "Максимальный большой блайнд, фишки"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or
                 android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            savedTableLimits?.let { setText(moneyInDollars(it.maxBigBlindCents)) }
+            savedTableLimits?.let { setText(displayChipAmount(it.maxBigBlindCents)) }
         }
         advanced.addView(maxBigBlindEntry)
         val maxBuyinEntry = EditText(this).apply {
-            hint = "Максимальный бай-ин, $"
+            hint = "Максимальный бай-ин, фишки"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or
                 android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            savedTableLimits?.let { setText(moneyInDollars(it.maxBuyInCents)) }
+            savedTableLimits?.let { setText(displayChipAmount(it.maxBuyInCents)) }
         }
         advanced.addView(maxBuyinEntry)
         button("1WIN — СОХРАНИТЬ ЛИМИТЫ СТОЛОВ") {
@@ -266,14 +266,14 @@ class MainActivity : Activity() {
                 status.text = "Во время поиска стола или бай-ина лимиты нельзя изменять"
                 return@button
             }
-            val big = OneWinCashLobbyLimitsStore.parseDollars(maxBigBlindEntry.text.toString())
-            val buyin = OneWinCashLobbyLimitsStore.parseDollars(maxBuyinEntry.text.toString())
+            val big = OneWinCashLobbyLimitsStore.parseChipLimit(maxBigBlindEntry.text.toString())
+            val buyin = OneWinCashLobbyLimitsStore.parseChipLimit(maxBuyinEntry.text.toString())
             status.text = if (big != null && buyin != null &&
                 OneWinCashLobbyLimitsStore.save(this, big, buyin))
                 "Лимиты выбора столов сохранены. Большой блайнд не выше " +
-                    moneyInDollars(big) + " $, бай-ин не выше " + moneyInDollars(buyin) +
+                    displayChipAmount(big) + " фиш., бай-ин не выше " + displayChipAmount(buyin) +
                     " $. Выбор минимальной суммы доступен после включения посадки."
-            else "Неверные суммы. Укажите положительные доллары с точностью до центов."
+            else "Неверные суммы. Укажите положительные суммы с точностью до сотых фишки."
         }
         button("1WIN — АВТОВЫБОР СТОЛА ПО ЛИМИТАМ") {
             val started = OnDeviceCashLobbySelection.start(this@MainActivity)
@@ -311,9 +311,9 @@ class MainActivity : Activity() {
                 "Пассивный OCR: ${OnDeviceCashLobbyReadOnlyProbe.summary()}. " +
                 (state.recommended?.let {
                     "Выбор: ${it.table.label}, занято ${it.table.occupiedSeats}/${it.table.totalSeats}; " +
-                    "блайнды ${moneyInDollars(it.table.smallBlindCents)} / ${moneyInDollars(it.table.bigBlindCents)} $, " +
-                    "вход ${moneyInDollars(it.table.minBuyInCents)}–${moneyInDollars(it.table.maxBuyInCents)} $, " +
-                    "разрешённый потолок бай-ина ${moneyInDollars(it.permittedBuyInCapCents)} $."
+                    "блайнды ${displayChipAmount(it.table.smallBlindCents)} / ${displayChipAmount(it.table.bigBlindCents)} фиш., " +
+                    "вход ${displayChipAmount(it.table.minBuyInCents)}–${displayChipAmount(it.table.maxBuyInCents)} фиш., " +
+                    "разрешённый потолок бай-ина ${displayChipAmount(it.permittedBuyInCapCents)} фиш."
                 } ?: "Подтверждённой рекомендации пока нет")
         }
         label("ТЗ №044 — ПОСАДКА ЗА СТОЛ. До посадки ищем ВСЕ " +
@@ -363,12 +363,12 @@ class MainActivity : Activity() {
                 "; навигация: " + step.gesture.name +
                 (buy?.let {
                     "; окно: " + it.status +
-                        "; блайнды: " + (it.smallBlindCents?.let(::moneyInDollars) ?: "?") +
-                        "/" + (it.bigBlindCents?.let(::moneyInDollars) ?: "?") + " $" +
-                        "; списание: " + (it.debitCents?.let(::moneyInDollars) ?: "?") + " $" +
-                        "; доступно: " + (it.availableCents?.let(::moneyInDollars) ?: "?") + " $" +
-                        "; мин: " + (it.minimumCents?.let(::moneyInDollars) ?: "?") + " $" +
-                        "; макс: " + (it.maximumCents?.let(::moneyInDollars) ?: "?") + " $" +
+                        "; блайнды: " + (it.smallBlindCents?.let(::displayChipAmount) ?: "?") +
+                        "/" + (it.bigBlindCents?.let(::displayChipAmount) ?: "?") + " фиш." +
+                        "; списание: " + (it.debitCents?.let(::displayChipAmount) ?: "?") + " фиш." +
+                        "; доступно: " + (it.availableCents?.let(::displayChipAmount) ?: "?") + " фиш." +
+                        "; мин: " + (it.minimumCents?.let(::displayChipAmount) ?: "?") + " фиш." +
+                        "; макс: " + (it.maximumCents?.let(::displayChipAmount) ?: "?") + " фиш." +
                         "; в лимитах: " + step.withinConfiguredLimits
                 } ?: "")
         }
@@ -510,10 +510,10 @@ class MainActivity : Activity() {
             else "Видео-распознавание: " + visible.panel +
                 "; кнопки: " + visible.actions.joinToString { it.action.name +
                     (it.amountCents?.let { amount ->
-                        " " + moneyInDollars(amount) + " $"
+                        " " + displayChipAmount(amount) + " фиш."
                     } ?: "") } +
                 "; предложенная ставка: " +
-                (visible.proposedStakeCents?.let { moneyInDollars(it) + " $" }
+                (visible.proposedStakeCents?.let { displayChipAmount(it) + " фиш." }
                     ?: "не показана") +
                 ". Только чтение экрана; касания не выполняются."
         }

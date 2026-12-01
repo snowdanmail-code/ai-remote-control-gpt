@@ -42,6 +42,14 @@ class OneWinCashLobbyTablesTest {
         line("0.01$/0.02$", 737, 579, 215)
     )
 
+    @Test fun decorativeSymbolsDoNotChangeLobbyAmounts() {
+        val original = OneWinCashLobbyParser.read(screenshotOcr())
+        for (glyph in listOf("", "€", "₽", "₴")) {
+            val lines = screenshotOcr().map { it.copy(text = it.text.replace("$", glyph)) }
+            assertEquals(original, OneWinCashLobbyParser.read(lines))
+        }
+    }
+
     @Test fun suppliedLobbyHasFourIndependentlyParsedRows() {
         val scan = OneWinCashLobbyParser.read(screenshotOcr())
         assertTrue(scan.reason, scan.headerVerified)

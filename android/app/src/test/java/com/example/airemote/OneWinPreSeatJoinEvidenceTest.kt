@@ -21,6 +21,14 @@ class OneWinPreSeatJoinEvidenceTest {
         line("Ок", 465, 945, 72)
     )
 
+    @Test fun decorativeSymbolsDoNotChangeBuyInAmounts() {
+        val original = OneWinBuyInDialogParser.read(buyInLines())
+        for (glyph in listOf("", "€", "₽", "₴")) {
+            val lines = buyInLines().map { it.copy(text = it.text.replace("$", glyph)) }
+            assertEquals(original, OneWinBuyInDialogParser.read(lines))
+        }
+    }
+
     @Test fun parsesThreeDifferentAmountsWithoutConfusingBlindBankrollAndDebit() {
         val d = OneWinBuyInDialogParser.read(buyInLines())
         assertEquals(OneWinBuyInReadingStatus.VERIFIED, d.status)
