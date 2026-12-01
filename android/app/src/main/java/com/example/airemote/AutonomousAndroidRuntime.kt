@@ -46,6 +46,7 @@ object OnDeviceAutonomousRuntime {
     private val stopGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     private var strategy: AutonomousStrategy? = null
     private val modelProposals = TurnScopedProposalMailbox()
+    @Volatile private var pendingTurnObservation: AutonomousObservation? = null
     @Volatile private var lastStatus = AutonomousLoopResult(AutoLoopState.STOPPED, "AUTO выключен")
     @Volatile private var lastDiagnostic: String = "Фоновое OCR ещё не поступало"
     // Independent, read-only turn lifecycle: diagnostic visibility is not a legal move.
@@ -184,7 +185,7 @@ object OnDeviceAutonomousRuntime {
         val loop = controller ?: return
         if (!OnDeviceLiveActionControl.guard.expireUnconfirmedResult(commandId, nowMs)) return
         val terminal = loop.onResultTimeout(commandId, nowMs)
-        if (controller === loop) lastStatus = terminal
+        if (controller === loop) publishLoopResult(terminal, nowMs)
     }
 
     /** Called only by an independently authenticated, frame-bound game state producer. */
@@ -287,17 +288,56 @@ object OnDeviceAutonomousRuntime {
             externalAutomationAllowed = LiveGamePermissionGate.permitted())
         // STOP can occur without waiting for this synchronized method to finish.
         if (controller === loop) {
-            if (awaitingEffect && result.state == AutoLoopState.CONFIRMED) {
-                // A confirmed effect closes this turn. Start collecting evidence
-                // for the next turn without carrying over the old identity or
-                // requiring another inactive frame after the game has advanced.
-                identityBinding?.reset()
-                turnTimeline.reset("Ход подтверждён; ожидание новых кадров")
-                latestTurnCycle = turnTimeline.snapshot(now)
-            }
-            lastStatus = result
+            if (!awaitingEffect && result.state == AutoLoopState.WAITING_FOR_RESULT)
+                pendingTurnObservation = obs
+            publishLoopResult(result, now)
         }
         return lastStatus
+    }
+
+    /** A visual result can settle an already authenticated and dispatched turn only. */
+    @Synchronized internal fun acceptScreenEffect(
+        context: Context, ticket: OcrFrameTicket, evidence: OneWinVisualEffect
+    ) {
+        val loop = controller ?: return
+        val turn = pendingTurnObservation ?: return
+        val command = OnDeviceLiveActionControl.guard.pendingCommandForEffect() ?: return
+        val frame = FrameStore.latest ?: return
+        val origin = FrameStore.windowOrigin ?: return
+        val foreground = LiveForegroundProbe.snapshot() ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (CaptureObservationMode.isSpectator() || OperatorStopStore.isStopped(context) ||
+            !FrameStore.isCapturing || !LiveGamePermissionGate.permitted() ||
+            LiveGamePermissionGate.packageName() != ticket.sourcePackage ||
+            !origin.safeForLocalDiagnostics || origin.observedPackage != ticket.sourcePackage ||
+            origin.captureEpoch != ticket.captureEpoch || origin.windowGeneration != ticket.windowGeneration ||
+            foreground.packageName != ticket.sourcePackage ||
+            foreground.windowGeneration != ticket.windowGeneration ||
+            turn.foregroundPackage != ticket.sourcePackage || turn.windowGeneration != ticket.windowGeneration ||
+            command.id != evidence.commandId || loop.status().commandId != command.id ||
+            command.handKey != turn.handId || command.captureEpoch != ticket.captureEpoch ||
+            frame.captureEpoch != ticket.captureEpoch || frame.seq != ticket.frameSequence ||
+            frame.capturedAtMs != ticket.capturedAtMs ||
+            frame.sourcePackage != ticket.sourcePackage || frame.windowGeneration != ticket.windowGeneration ||
+            now - ticket.capturedAtMs !in 0L..1_200L) return
+        val view = turn.view.copy(frameSequence = ticket.frameSequence,
+            capturedAtMs = ticket.capturedAtMs, turnVerified = false,
+            exactLabelsVerified = false, legalActions = emptySet(), screenEffectFrame = ticket)
+        val result = loop.onVerifiedObservation(turn.copy(view = view, availableTaps = emptyMap()),
+            now, operatorStopped = OperatorStopStore.isStopped(context),
+            captureActive = FrameStore.isCapturing,
+            externalAutomationAllowed = LiveGamePermissionGate.permitted())
+        if (controller === loop) publishLoopResult(result, now)
+    }
+
+    private fun publishLoopResult(result: AutonomousLoopResult, now: Long) {
+        if (result.state != AutoLoopState.WAITING_FOR_RESULT) pendingTurnObservation = null
+        if (result.state == AutoLoopState.CONFIRMED) {
+            identityBinding?.reset()
+            turnTimeline.reset("Ход подтверждён; ожидание новых кадров")
+            latestTurnCycle = turnTimeline.snapshot(now)
+        }
+        lastStatus = result
     }
 
     /** Nonblocking emergency cancellation: do not wait for a slow strategy. */
@@ -327,6 +367,7 @@ object OnDeviceAutonomousRuntime {
         latestTurnCycle = TurnCycleReport(TurnCyclePhase.UNKNOWN, 0L, -1L, reason)
         controller?.requestAbort()
         controller = null
+        pendingTurnObservation = null
         lastStatus = AutonomousLoopResult(AutoLoopState.STOPPED, reason)
         return lastStatus
     }

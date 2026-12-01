@@ -130,7 +130,9 @@ object OnDeviceAutomaticOcr {
                         if (fusedPublished && fused != null && !OperatorStopStore.isStopped(app)) {
                             OnDeviceOneWinVisualEffects.observer.observe(
                                 OnDeviceLiveActionControl.guard.pendingCommandForEffect()?.id,
-                                ticket, fusedAt, fused, FrameStore.confirmedTurnVisual)
+                                ticket, fusedAt, fused, FrameStore.confirmedTurnVisual)?.let { effect ->
+                                OnDeviceAutonomousRuntime.acceptScreenEffect(app, ticket, effect)
+                            }
                         }
                     }
                     if (!published) {

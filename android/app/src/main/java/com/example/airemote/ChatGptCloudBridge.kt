@@ -816,12 +816,13 @@ object ChatGptCloudBridge {
         verifiedOpponentSeatRefs: Map<String, Int> = emptyMap(),
         // Future authenticated provider only; current device sends null.
         turnContext: T054GptTurnBoundContext? = null,
+        observedSeatActions: Map<Int, SeatCueAction> = emptyMap(),
         report: (T043GptDecisionContract.Review) -> Unit
     ): Boolean {
         val prompt = T043GptDecisionContract.buildPrompt(observation, cards,
             android.os.SystemClock.elapsedRealtime(), verifiedOpponentProfiles,
             sessionPopupStatistics, verifiedHandParticipation,
-            verifiedOpponentSeatRefs, turnContext)
+            verifiedOpponentSeatRefs, turnContext, observedSeatActions)
         if (prompt == null) {
             report(T043GptDecisionContract.Review(false, "UNVERIFIED_OR_STALE_TURN"))
             return false

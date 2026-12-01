@@ -22,17 +22,20 @@ internal class OneWinVisualEffectObserver {
         val contribution: Long?,
         val stack: Long?,
         val pot: Long,
-        val expectedIncrease: Long?
+        val expectedIncrease: Long?,
+        val previousBadge: SeatCueAction?
     )
 
     private var before: Before? = null
     private var previous: Pair<OcrFrameTicket, OneWinVisualEffect>? = null
     private var latest: OneWinVisualEffect? = null
+    private var confirmedFrame: OcrFrameTicket? = null
 
     @Synchronized fun clear() {
         before = null
         previous = null
         latest = null
+        confirmedFrame = null
     }
 
     @Synchronized fun submit(
@@ -49,7 +52,8 @@ internal class OneWinVisualEffectObserver {
         if (action in setOf(LiveAction.CALL, LiveAction.BET, LiveAction.RAISE) &&
             (amount == null || amount <= 0)) return
         before = Before(id, action, view.captureEpoch, tap.windowGeneration, tap.foregroundPackage,
-            sentAtMs, view.frameSequence, heroSeat, contribution, stack, pot, amount)
+            sentAtMs, view.frameSequence, heroSeat, contribution, stack, pot, amount,
+            reading.actionBadges[heroSeat])
     }
 
     @Synchronized fun observe(
@@ -87,8 +91,9 @@ internal class OneWinVisualEffectObserver {
         val badge = reading.actionBadges[seed.seat]
         val matches = when (seed.action) {
             LiveAction.FOLD -> delta == 0L && badge == SeatCueAction.FOLD &&
-                reading.seatCardBacks[seed.seat] == false
-            LiveAction.CHECK -> delta == 0L && badge == SeatCueAction.CHECK
+                seed.previousBadge != badge && reading.seatCardBacks[seed.seat] == false
+            LiveAction.CHECK -> delta == 0L && badge == SeatCueAction.CHECK &&
+                seed.previousBadge != badge
             LiveAction.CALL, LiveAction.BET, LiveAction.RAISE ->
                 delta > 0L && delta == seed.expectedIncrease && potDelta >= delta
         }
@@ -104,9 +109,23 @@ internal class OneWinVisualEffectObserver {
         if (earlier == null || ticket.capturedAtMs - earlier.first.capturedAtMs > 2_200L ||
             earlier.second.contributionChange != delta || earlier.second.potChange != potDelta) return null
         latest = result
+        confirmedFrame = ticket
         before = null
         previous = null
         return result
+    }
+
+    @Synchronized fun consume(
+        command: LiveCommand, frame: OcrFrameTicket, view: VerifiedLiveView, nowMs: Long
+    ): Boolean {
+        val evidence = latest ?: return false
+        if (confirmedFrame != frame || command.id != evidence.commandId ||
+            command.action != evidence.action || command.captureEpoch != frame.captureEpoch ||
+            frame.frameSequence != view.frameSequence || frame.capturedAtMs != view.capturedAtMs ||
+            frame.capturedAtMs <= command.createdMs ||
+            nowMs - frame.capturedAtMs !in 0L..1_200L) return false
+        confirmedFrame = null
+        return true
     }
 
     @Synchronized fun status(): String = latest?.let {

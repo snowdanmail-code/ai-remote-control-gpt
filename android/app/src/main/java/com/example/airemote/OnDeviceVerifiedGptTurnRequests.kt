@@ -54,11 +54,18 @@ object OnDeviceVerifiedGptTurnRequests {
         val handSeats = OnDeviceOneWinPostSeatStudy.verifiedHandSeatSummary(observation)
         val verifiedActorSeatRefs =
             OnDeviceOneWinPostSeatStudy.verifiedOpponentSeatBindings(observation)
+        val observedSeatActions = FrameStore.lastSeatRound?.takeIf {
+            it.frameSequence == observation.view.frameSequence &&
+                it.status == T048ReadingStatus.OBSERVED &&
+                FrameStore.captureEpoch == observation.view.captureEpoch &&
+                FrameStore.latest?.windowGeneration == observation.windowGeneration
+        }?.actionBadges.orEmpty()
         requested = key
         lastReason = "GPT: анализ подтверждённого хода и соперников"
         val started = ChatGptCloudBridge.askVerifiedTurnDecision(
             context.applicationContext, observation, cards, profiles,
-            sessionStats, handSeats, verifiedActorSeatRefs
+            sessionStats, handSeats, verifiedActorSeatRefs,
+            observedSeatActions = observedSeatActions
         ) { result ->
             synchronized(this) {
                 if (requested == key)

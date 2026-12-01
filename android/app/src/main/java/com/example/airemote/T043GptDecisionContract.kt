@@ -26,7 +26,8 @@ object T043GptDecisionContract {
         verifiedHandParticipation: String = "",
         verifiedOpponentSeatRefs: Map<String, Int> = emptyMap(),
         /** T054 optional read-only, current-frame-bound context; never a gesture grant. */
-        turnContext: T054GptTurnBoundContext? = null
+        turnContext: T054GptTurnBoundContext? = null,
+        observedSeatActions: Map<Int, SeatCueAction> = emptyMap()
     ): String? {
         val view = observation.view
         if (observation.tableId.isBlank() || observation.handId.isBlank() ||
@@ -211,6 +212,10 @@ object T043GptDecisionContract {
         }
         if (safeParticipation != null)
             packet.put("hand_participation_verified_only", safeParticipation)
+        val visibleBadges = observedSeatActions.toSortedMap()
+            .filterKeys { it in 0..9 }.map { (seat, action) -> "$seat:${action.name}" }
+        if (visibleBadges.isNotEmpty())
+            packet.put("screen_seat_badges_ocr_only", JSONArray(visibleBadges))
         // JSON-escape every external field. No free-text player names or OCR
         // instructions are interpolated into the system directive.
         // Keep the full verified player context within the 1600-char bound.
@@ -233,6 +238,10 @@ object T043GptDecisionContract {
         var prompt = directive + packet.toString()
         // Nonessential unverified popup fields must be the FIRST to drop
         // when a bounded decision prompt would exceed the transport size.
+        if (prompt.length > 1_600 && visibleBadges.isNotEmpty()) {
+            packet.remove("screen_seat_badges_ocr_only")
+            prompt = directive + packet.toString()
+        }
         if (prompt.length > 1_600 && safeSession != null) {
             packet.remove("session_popup_ocr_only")
             prompt = directive + packet.toString()
