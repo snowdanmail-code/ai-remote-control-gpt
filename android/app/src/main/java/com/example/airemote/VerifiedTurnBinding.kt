@@ -81,12 +81,17 @@ class VerifiedTurnBinding(
             prior = proof
             return TurnBindingResult(TurnBindingStatus.WAITING, "Need a second independent frame")
         }
+        // A game-effect ticket already binds two fresh post-action receipts.
+        // LiveGameActionGuard validates it against the dispatched command and
+        // its deadline. The pre-action frame gap only applies to turn evidence.
+        val hasEffectTicket = awaitingAuthenticatedEffect && view.verifiedEffectTicket != null
         if (proof.packageName != old.packageName || proof.tableId != old.tableId ||
             proof.handId != old.handId || proof.turnId != old.turnId ||
             proof.epoch != old.epoch || proof.windowGeneration != old.windowGeneration ||
             proof.providerId != old.providerId || proof.proofId == old.proofId ||
             proof.frameSequence <= old.frameSequence || proof.capturedAtMs <= old.capturedAtMs ||
-            proof.capturedAtMs - old.capturedAtMs > maxGapMs) return reject("Identity changed or replayed proof")
+            (!hasEffectTicket && proof.capturedAtMs - old.capturedAtMs > maxGapMs))
+            return reject("Identity changed or replayed proof")
         prior = proof
         return TurnBindingResult(TurnBindingStatus.CONSISTENT_READ_ONLY,
             "Two authenticated proofs match; action legality remains separate",
