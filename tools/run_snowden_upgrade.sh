@@ -63,7 +63,7 @@ grep -q 'name="y_fraction" value="0.31"' <<< "$before"
 adb install -r "$new_apk"
 new_launch="$(adb shell am start -W -n "$main" | tr -d '\r')"
 grep -qx 'Status: ok' <<< "$new_launch"
-adb shell dumpsys package "$app" | grep -F 'versionCode=108' > /dev/null
+adb shell dumpsys package "$app" | grep -F 'versionCode=109' > /dev/null
 test "$(preferences)" = "$before"
 adb shell am force-stop "$app"
 adb exec-out run-as "$app" cat databases/hand_learning_v1.db > "$fixture_dir/after.db"
