@@ -761,12 +761,12 @@ class MainActivity : Activity() {
         root: LinearLayout, stop: Button, caption: TextView, content: LinearLayout,
         advanced: LinearLayout
     ) {
-        val ink = 0xffeef6ff.toInt()
-        val muted = 0xffa7b8cd.toInt()
-        val surface = 0xff142337.toInt()
-        val accent = 0xff83f1d3.toInt()
-        val background = 0xff080f1b.toInt()
-        val border = 0xff283e54.toInt()
+        val ink = getColor(R.color.snowden_ink)
+        val muted = getColor(R.color.snowden_muted)
+        val surface = getColor(R.color.snowden_surface)
+        val accent = getColor(R.color.snowden_accent)
+        val background = getColor(R.color.snowden_night)
+        val border = getColor(R.color.snowden_border)
         val appearance = getSharedPreferences("snowden_appearance", MODE_PRIVATE)
         fun dp(n: Int) = (n * resources.displayMetrics.density + 0.5f).toInt()
         fun shape(color: Int, radius: Int = 12) = android.graphics.drawable.GradientDrawable().apply {
@@ -823,7 +823,7 @@ class MainActivity : Activity() {
         fun heading(text: String, size: Float = 24f) = TextView(this).apply {
             this.text = text
             textSize = size
-            typeface = android.graphics.Typeface.create("sans-serif-medium", 0)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             setTextColor(ink)
             setPadding(dp(2), dp(10), dp(2), dp(8))
             isAccessibilityHeading = true
@@ -888,7 +888,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 visibility = android.view.View.GONE
                 setPadding(dp(8), dp(4), dp(8), dp(12))
-                this.background = shape(Color.rgb(15, 25, 39))
+                this.background = shape(getColor(R.color.snowden_inset))
             }
             val header = Button(this).apply { text = "$name  ▾" }
             advanced.addView(header, LinearLayout.LayoutParams(-1, -2))
@@ -961,7 +961,19 @@ class MainActivity : Activity() {
                 .show()
         }
         status.setPadding(dp(12), dp(6), dp(12), dp(6))
-        status.background = shape(surface)
+        status.background = shape(getColor(R.color.snowden_inset))
+        status.setTextColor(muted)
+        val errorColor = getColor(R.color.snowden_error)
+        val errorPrefixes = listOf("Ошибка", "Не удалось", "Запрещено", "Захват не запущен")
+        status.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
+                val message = text ?: ""
+                val failure = errorPrefixes.any { message.startsWith(it, ignoreCase = true) }
+                status.setTextColor(if (failure) errorColor else muted)
+            }
+            override fun afterTextChanged(text: android.text.Editable?) = Unit
+        })
         val diagnostics = topViews.filterIsInstance<Button>().first {
             it.text.toString().startsWith("Лабораторная диагностика")
         }
@@ -994,6 +1006,7 @@ class MainActivity : Activity() {
         }
         dashboard.addView(training, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         styleButton(training, accent)
+        training.setBackgroundResource(R.drawable.snowden_training_button)
         icon(training, SnowdenConsoleIcon.Kind.PLAY, background)
         dashboard.addView(diagnostics, LinearLayout.LayoutParams(-1, -2))
         diagnostics.text = "Запустить диагностику"
@@ -1025,7 +1038,8 @@ class MainActivity : Activity() {
         pages.forEach { content.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setPadding(dp(6), dp(6), dp(6), dp(4))
+            this.background = shape(getColor(R.color.snowden_inset), 18)
         }
         val navIcons = listOf(SnowdenConsoleIcon.Kind.HOME, SnowdenConsoleIcon.Kind.LOG,
             SnowdenConsoleIcon.Kind.SETTINGS)

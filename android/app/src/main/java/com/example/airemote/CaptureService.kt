@@ -564,9 +564,10 @@ class CaptureService : Service() {
         val pending = PendingIntent.getService(this, 5, stop,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, channel)
-            .setContentTitle("AI Remote Control — захват включён")
-            .setContentText("Локальное наблюдение. STOP удаляет кадры")
-            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("SNOWDEN AI · Захват экрана")
+            .setContentText("Кадры обрабатываются на устройстве. STOP завершает захват.")
+            .setSmallIcon(R.drawable.ic_snowden_notification)
+            .setColor(getColor(R.color.snowden_accent))
             .setOngoing(true)
             .addAction(android.R.drawable.ic_delete, "STOP", pending)
             .build()

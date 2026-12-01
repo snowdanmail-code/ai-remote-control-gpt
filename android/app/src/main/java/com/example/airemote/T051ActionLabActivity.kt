@@ -109,12 +109,12 @@ class T051ActionLabActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(root) }
         setContentView(scroll)
         scroll.requestApplyInsets()
-        scroll.setBackgroundColor(Color.rgb(10, 17, 27))
+        scroll.setBackgroundColor(getColor(R.color.snowden_night))
         fun heading(message: String, size: Float) {
             root.addView(TextView(this).apply {
                 text = message
                 textSize = size
-                setTextColor(Color.rgb(222, 234, 246))
+                setTextColor(getColor(R.color.snowden_ink))
                 setPadding(0, 6, 0, 8)
             })
         }
@@ -125,7 +125,7 @@ class T051ActionLabActivity : Activity() {
                 setTextColor(Color.WHITE)
                 backgroundTintList = null
                 background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(Color.rgb(27, 43, 62))
+                    setColor(getColor(R.color.snowden_surface))
                     cornerRadius = 12f * resources.displayMetrics.density
                 }
                 minHeight = (52f * resources.displayMetrics.density).toInt()
@@ -148,7 +148,7 @@ class T051ActionLabActivity : Activity() {
             setTextColor(Color.WHITE)
             backgroundTintList = null
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(Color.rgb(24, 73, 69))
+                setColor(getColor(R.color.snowden_border))
                 cornerRadius = 12f * resources.displayMetrics.density
             }
             setOnTouchListener { _, event ->
@@ -166,7 +166,7 @@ class T051ActionLabActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, (64f * resources.displayMetrics.density).toInt()))
         status = TextView(this).apply {
             textSize = 13f
-            setTextColor(Color.rgb(252, 166, 160))
+            setTextColor(getColor(R.color.snowden_error))
             root.addView(this)
         }
         if (!extendedDiagnostics) {
@@ -174,20 +174,20 @@ class T051ActionLabActivity : Activity() {
         }
         batchStatus = TextView(this).apply {
             textSize = 15f
-            setTextColor(Color.rgb(142, 204, 245))
+            setTextColor(getColor(R.color.snowden_accent))
             text = "Три проверки выполняются автоматически."
             root.addView(this)
         }
         button("STOP — остановить") {
             OperatorStopStore.stop(applicationContext)
             stopExtended()
-        }
+        }.setBackgroundResource(R.drawable.snowden_stop)
         if (!extendedDiagnostics) button("Сохранить отчёт (JSON)") { exportBatch() }
         heading("Результаты · локальные проверки без сети и внешних приложений", 13f)
         output = TextView(this).apply {
             textSize = 13f
             typeface = android.graphics.Typeface.MONOSPACE
-            setTextColor(Color.rgb(175, 198, 220))
+            setTextColor(getColor(R.color.snowden_muted))
             setPadding(6, 12, 6, 20)
             text = "Здесь появятся результаты."
             root.addView(this)

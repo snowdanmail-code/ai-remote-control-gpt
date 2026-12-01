@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -1031,11 +1030,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             gravity = Gravity.CENTER
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(165, 35, 46))
-                setStroke((2 * density).toInt().coerceAtLeast(1), Color.rgb(251, 160, 165))
-                cornerRadius = (28 * density)
-            }
+            setBackgroundResource(R.drawable.snowden_stop)
             contentDescription = "Аварийный STOP. Нажмите для остановки. Удерживайте для перемещения."
             setOnClickListener { stopFromFloatingControl() }
         }

@@ -44,7 +44,7 @@ class SnowdenTrainingActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(12), dp(18), dp(18))
-            setBackgroundColor(0xff0a111b.toInt())
+            setBackgroundColor(getColor(R.color.snowden_night))
         }
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply { addView(content) }
@@ -70,7 +70,7 @@ class SnowdenTrainingActivity : Activity() {
             text = value
             isAllCaps = false
             minHeight = dp(48)
-            setTextColor(Color.WHITE)
+            setTextColor(getColor(R.color.snowden_night))
             backgroundTintList = null
             setBackgroundResource(R.drawable.snowden_training_button)
             setOnClickListener { onClick() }
@@ -83,17 +83,31 @@ class SnowdenTrainingActivity : Activity() {
             backgroundTintList = null
             setBackgroundResource(R.drawable.snowden_stop)
             setTextColor(Color.WHITE)
+            val stopIcon = SnowdenConsoleIcon(SnowdenConsoleIcon.Kind.STOP, Color.WHITE)
+                .apply { setBounds(0, 0, dp(19), dp(19)) }
+            setCompoundDrawablesRelative(stopIcon, null, null, null)
+            compoundDrawablePadding = dp(8)
+            setPadding(dp(18), paddingTop, dp(18), paddingBottom)
         }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         label("Учебный стол", 25f).setTypeface(null, Typeface.BOLD)
         label("Виртуальные фишки · один соперник по сценарию · до 4 запросов за раздачу", 14f)
-            .setTextColor(0xffa7bcd2.toInt())
-        core = SnowdenCoreView(this)
+            .setTextColor(getColor(R.color.snowden_muted))
+        core = SnowdenCoreView(this).apply {
+            motionEnabled = getSharedPreferences("snowden_appearance", MODE_PRIVATE)
+                .getBoolean("motion", true)
+        }
         content.addView(core, LinearLayout.LayoutParams(-1, dp(200)))
         statistics = label("", 15f)
         cards = label("Холдем · префлоп, флоп, тёрн и ривер", 18f)
         moves = label("", 14f)
         status = label("Для раздачи нужны разрешение на запросы ChatGPT, включённый STOP и выключенный захват.", 15f)
+        status.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(getColor(R.color.snowden_surface))
+            setStroke(dp(1), getColor(R.color.snowden_border))
+            cornerRadius = dp(14).toFloat()
+        }
+        status.setPadding(dp(14), dp(12), dp(14), dp(12))
         deal = button("Раздать и запросить ходы ChatGPT") { startHand() }
         chart = SnowdenTrainingChart(this)
         content.addView(chart, LinearLayout.LayoutParams(-1, dp(155)).apply { topMargin = dp(16) })
