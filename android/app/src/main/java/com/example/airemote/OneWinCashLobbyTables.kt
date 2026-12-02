@@ -243,8 +243,8 @@ object OneWinCashLobbyParser {
 data class OneWinCashTableLimits(
     val maxBigBlindCents: Long,
     val maxBuyInCents: Long,
-    val minOpponents: Int = 2,
-    val preferredOpponents: Int = 4
+    val minOpponents: Int = 5,
+    val preferredOpponents: Int = 5
 ) {
     fun valid(): Boolean = maxBigBlindCents in 1..100_000 &&
         maxBuyInCents in 1..1_000_000 &&
@@ -272,6 +272,11 @@ object OneWinCashLobbySelector {
             } == 1
         }
     }
+
+    /** Positive evidence of empty places can disprove the lobby's occupancy. */
+    internal fun tooFewPlayers(totalSeats: Int, confirmedVacancies: Int,
+                               limits: OneWinCashTableLimits): Boolean =
+        confirmedVacancies in 1..totalSeats && totalSeats - confirmedVacancies < limits.minOpponents
 
     fun choose(tables: List<OneWinCashLobbyTable>,
                limits: OneWinCashTableLimits?): OneWinLobbyTableChoice? {

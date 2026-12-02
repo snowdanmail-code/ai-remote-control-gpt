@@ -109,7 +109,8 @@ object OnDeviceOperatorLiveTrace {
         // Table titles, popup text and player nicknames never enter the timeline.
         val lobbyStatus = OnDeviceCashLobbySelection.status()
         val lobbyPhase = lobbyStatus.phase.name
-        val seatingPhase = OnDeviceOneWinPreSeatScanner.current().phase.name
+        val seating = OnDeviceOneWinPreSeatScanner.current()
+        val seatingPhase = seating.phase.name
         val profilePhase = OnDeviceOpponentProfileSweep.status().phase.name
         val studyPhase = OnDeviceOneWinPostSeatStudy.status().phase.name
         val autoLine = "${auto.state}: ${auto.explanation}"
@@ -127,7 +128,7 @@ object OnDeviceOperatorLiveTrace {
         changed("Поиск стола", "$lobbyPhase · ${lobbyStatus.message}", now)
         if (lobbyStatus.phase == CashLobbySelectionPhase.WAITING_LOBBY)
             changed("Распознавание лобби", OnDeviceOneWinCashLobby.diagnosticStatus(), now)
-        changed("Посадка", seatingPhase, now)
+        changed("Посадка", "$seatingPhase · ${seating.description}", now)
         changed("Профили соперников", profilePhase, now)
         changed("Изучение соперников", studyPhase, now)
         val overview = "STOP: ${if (stop) "ДА" else "нет"} · " +

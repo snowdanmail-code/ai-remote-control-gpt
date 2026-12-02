@@ -416,7 +416,18 @@ object OnDeviceOneWinPreSeatScanner {
                     OneWinPreSeatPhase.VACANCIES_CONFIRMED)) {
                 val stable = arrowAgreement.observe(ticket, evidence.first)
                 val choice = OneWinVacantSeatGeometry.choose(stable)
-                if (choice != null) {
+                val table = selectedTable
+                val limits = OneWinCashLobbyLimitsStore.read(context)
+                val vacancies = stable.mapNotNull { OneWinVacantSeatGeometry.slotFor(it) }
+                    .distinct().size
+                val tooFewPlayers = table != null && limits != null &&
+                    OneWinCashLobbySelector.tooFewPlayers(table.totalSeats, vacancies, limits)
+                if (choice != null && tooFewPlayers) {
+                    knownVacancies = stable
+                    status = OneWinPreSeatDiagnostic(OneWinPreSeatPhase.SEARCHING,
+                        "В открытом столе слишком мало игроков. Ждём заполнения, место не нажимаем",
+                        stable)
+                } else if (choice != null) {
                     knownVacancies = stable
                     status = OneWinPreSeatDiagnostic(
                         OneWinPreSeatPhase.VACANCIES_CONFIRMED,
@@ -591,7 +602,7 @@ object OnDeviceOneWinPreSeatScanner {
                     OneWinPreSeatDiagnostic(OneWinPreSeatPhase.BUYIN_VERIFIED,
                         if (agreed.withinLimits(limits))
                             "Бай-ин распознан и укладывается в сохранённые лимиты. " +
-                                "Требуется отдельное подтверждение оператора; ОК не нажимали"
+                                "Ожидается подтверждение бай-ина оператором"
                         else "Бай-ин распознан, но не подтверждён лимитами. ОК запрещён",
                         knownVacancies, agreed, agreed.withinLimits(limits),
                         previous.selectedSlot, previous.gesture)

@@ -110,11 +110,11 @@ object OnDeviceCashLobbySelection {
         return true
     }
 
-    @Synchronized internal fun consumeScreenAutoContinuation(origin: WindowOriginAssessment): Boolean {
-        if (!pendingAutoContinuation || current.phase != CashLobbySelectionPhase.ENTRY_SUBMITTED ||
-            !OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(origin)) return false
+    @Synchronized internal fun canContinueScreenAuto(): Boolean =
+        pendingAutoContinuation && current.phase == CashLobbySelectionPhase.ENTRY_SUBMITTED
+
+    @Synchronized internal fun markScreenAutoStarted() {
         pendingAutoContinuation = false
-        return true
     }
 
     @Synchronized fun onCaptureTick(nowMs: Long) {

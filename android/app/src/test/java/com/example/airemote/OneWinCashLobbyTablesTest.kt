@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OneWinCashLobbyTablesTest {
+    @Test fun nearlyEmptyTableIsRejectedAtLobbyAndAfterOpening() {
+        val limits = OneWinCashTableLimits(2, 80)
+        val fullEnough = OneWinCashLobbyParser.read(screenshotOcr()).tables
+            .single { it.label.startsWith("Lubbock") }
+        assertNull(OneWinCashLobbySelector.choose(listOf(fullEnough.copy(occupiedSeats = 2)), limits))
+        assertNull(OneWinCashLobbySelector.choose(listOf(fullEnough.copy(occupiedSeats = 4)), limits))
+        assertNotNull(OneWinCashLobbySelector.choose(listOf(fullEnough), limits))
+        assertTrue(OneWinCashLobbySelector.tooFewPlayers(6, 4, limits))
+        assertFalse(OneWinCashLobbySelector.tooFewPlayers(6, 1, limits))
+        assertFalse(OneWinCashLobbySelector.tooFewPlayers(6, 0, limits))
+    }
+
     private fun line(text: String, x: Int, y: Int,
                      width: Int = 130, height: Int = 18) =
         PositionedOcrLine(text, NormalizedTextBox(x, y, x + width, y + height))

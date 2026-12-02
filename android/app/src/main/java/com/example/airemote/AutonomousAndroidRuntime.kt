@@ -322,8 +322,11 @@ object OnDeviceAutonomousRuntime {
             origin.observedPackage != ticket.sourcePackage ||
             origin.windowGeneration != ticket.windowGeneration ||
             origin.captureEpoch != ticket.captureEpoch) return
-        if (controller == null &&
-            OnDeviceCashLobbySelection.consumeScreenAutoContinuation(origin)) startIfAuthorized(context)
+        if (controller == null && OnDeviceCashLobbySelection.canContinueScreenAuto() &&
+            OnDeviceRealFrameRegions.configured() &&
+            ChatGptCloudBridge.planUsageAuthorized(context) && startIfAuthorized(context)) {
+            OnDeviceCashLobbySelection.markScreenAutoStarted()
+        }
         if (!screenArmed) return
         val loop = controller ?: return
         if (pause != null) {
