@@ -9,9 +9,11 @@ class OneWinCashLobbyTablesTest {
         val fullEnough = OneWinCashLobbyParser.read(screenshotOcr()).tables
             .single { it.label.startsWith("Lubbock") }
         assertNull(OneWinCashLobbySelector.choose(listOf(fullEnough.copy(occupiedSeats = 2)), limits))
-        assertNull(OneWinCashLobbySelector.choose(listOf(fullEnough.copy(occupiedSeats = 4)), limits))
+        assertNull(OneWinCashLobbySelector.choose(listOf(fullEnough.copy(occupiedSeats = 3)), limits))
+        assertNotNull(OneWinCashLobbySelector.choose(listOf(fullEnough.copy(occupiedSeats = 4)), limits))
         assertNotNull(OneWinCashLobbySelector.choose(listOf(fullEnough), limits))
-        assertTrue(OneWinCashLobbySelector.tooFewPlayers(6, 4, limits))
+        assertTrue(OneWinCashLobbySelector.tooFewPlayers(6, 3, limits))
+        assertFalse(OneWinCashLobbySelector.tooFewPlayers(6, 2, limits))
         assertFalse(OneWinCashLobbySelector.tooFewPlayers(6, 1, limits))
         assertFalse(OneWinCashLobbySelector.tooFewPlayers(6, 0, limits))
     }
@@ -53,6 +55,26 @@ class OneWinCashLobbyTablesTest {
         line("5/6", 515, 579, 110),
         line("0.01$/0.02$", 737, 579, 215)
     )
+
+    @Test fun changingOccupancyConfirmsLobbyBeforeItConfirmsATable() {
+        val limits = OneWinCashTableLimits(2, 80)
+        val affordable = OneWinCashLobbyParser.read(screenshotOcr()).tables.last()
+        val expensive = affordable.copy(label = "Expensive #1", minBuyInCents = 200)
+        val first = listOf(affordable.copy(occupiedSeats = 2), expensive)
+        val second = listOf(affordable.copy(occupiedSeats = 4), expensive.copy(occupiedSeats = 3))
+
+        val changing = requireNotNull(OneWinCashLobbySelector.confirmPage(first, second))
+        assertEquals(second, changing.visibleRows)
+        assertTrue(changing.confirmedRows.isEmpty())
+        assertNull(OneWinCashLobbySelector.choose(changing.confirmedRows, limits))
+        assertNotNull(OneWinCashLobbySelector.choose(changing.visibleRows, limits))
+
+        val third = listOf(second.first(), expensive.copy(occupiedSeats = 4))
+        val verified = requireNotNull(OneWinCashLobbySelector.confirmPage(second, third))
+        assertEquals(second.first(), OneWinCashLobbySelector.choose(verified.confirmedRows, limits)?.table)
+        assertNull(OneWinCashLobbySelector.confirmPage(first,
+            second.map { it.copy(label = "Other " + it.label) }))
+    }
 
     @Test fun stableEligibleRowSurvivesChangesElsewhereInLobby() {
         val first = OneWinCashLobbyParser.read(screenshotOcr()).tables

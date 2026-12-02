@@ -86,7 +86,7 @@ object OnDeviceCashLobbySelection {
     private var sorted = false
     private var sortAttempted = false
     private var lastNavigationAtMs = 0L
-    private var navigationOcrRechecks = 0
+    private var awaitingRowSinceMs: Long? = null
     private var pageBeforeSwipe = ""
     private val pageTracker = OneWinCashLobbyBrowseTracker(18)
     @Volatile private var current = CashLobbySelectionStatus(
@@ -120,18 +120,15 @@ object OnDeviceCashLobbySelection {
     @Synchronized fun onCaptureTick(nowMs: Long) {
         if (!scanning()) return
         val phase = current.phase
-        if (phase in setOf(CashLobbySelectionPhase.WAITING_SORT_MENU,
-                CashLobbySelectionPhase.WAITING_SORTED_LOBBY,
-                CashLobbySelectionPhase.WAITING_SCROLLED_LOBBY) &&
-            lastNavigationAtMs > 0L && nowMs - lastNavigationAtMs > 7_000L) {
-            // A missed OCR frame is NOT a failed navigation. Re-read new
-            // pixels, without re-sending any tap or swipe. Keep a human-readable
-            // count until STOP, window loss or positive screen confirmation.
-            lastNavigationAtMs = nowMs
-            navigationOcrRechecks++
-            current = CashLobbySelectionStatus(phase,
-                "OCR ещё не подтвердил экран после жеста. Повторная проверка #" +
-                    navigationOcrRechecks + "; касание не повторяем")
+        val message = when (phase) {
+            CashLobbySelectionPhase.WAITING_SORT_MENU -> "OCR не подтвердил меню сортировки"
+            CashLobbySelectionPhase.WAITING_SORTED_LOBBY -> "OCR не подтвердил список после сортировки"
+            CashLobbySelectionPhase.WAITING_SCROLLED_LOBBY -> "Новый участок списка после свайпа не подтверждён"
+            else -> return
+        }
+        if (lastNavigationAtMs > 0L && nowMs - lastNavigationAtMs >= 21_000L) {
+            armed = false
+            current = CashLobbySelectionStatus(CashLobbySelectionPhase.SCAN_EXHAUSTED, message)
         }
     }
 
@@ -146,7 +143,7 @@ object OnDeviceCashLobbySelection {
         sortAttempted = false
         pageBeforeSwipe = ""
         lastNavigationAtMs = 0L
-        navigationOcrRechecks = 0
+        awaitingRowSinceMs = null
         pageTracker.reset()
         current = CashLobbySelectionStatus(CashLobbySelectionPhase.STOPPED, reason)
     }
@@ -171,7 +168,7 @@ object OnDeviceCashLobbySelection {
         sorted = false
         pageBeforeSwipe = ""
         lastNavigationAtMs = 0L
-        navigationOcrRechecks = 0
+        awaitingRowSinceMs = null
         pageTracker.reset()
         current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY,
             "Ожидается подтверждённый экран кэш-игр 1win")
@@ -240,7 +237,7 @@ object OnDeviceCashLobbySelection {
                     return@synchronized
                 }
                 lastNavigationAtMs = SystemClock.elapsedRealtime()
-                navigationOcrRechecks = 0
+                awaitingRowSinceMs = null
                 when (ticket.action) {
                     OneWinCashLobbyNavAction.OPEN_SORT ->
                         current = CashLobbySelectionStatus(
@@ -319,15 +316,20 @@ object OnDeviceCashLobbySelection {
         }
         if (current.phase == CashLobbySelectionPhase.WAITING_SCROLLED_LOBBY) {
             if (lobby.capturedAtMs <= lastNavigationAtMs) return
-            if (pageTracker.pageSignature(lobby.tables) == pageBeforeSwipe) return
+            if (choice == null && pageTracker.pageSignature(lobby.visibleRows) == pageBeforeSwipe) return
             current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY,
                 "Получен новый участок списка после свайпа")
         }
         if (current.phase != CashLobbySelectionPhase.WAITING_LOBBY) return
-        if (choice == null && !lobby.wholePageStable) {
-            current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY,
-                "Часть списка меняется. Ждём подтверждённый стол в пределах лимитов")
-            return
+        if (choice == null && OneWinCashLobbySelector.choose(lobby.visibleRows, limits) != null) {
+            val since = awaitingRowSinceMs ?: lobby.confirmedAtMs.also { awaitingRowSinceMs = it }
+            if (lobby.confirmedAtMs - since < 6_000L) {
+                current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY,
+                    "Подходящий стол виден. Подтверждаем число игроков и положение кнопки")
+                return
+            }
+        } else {
+            awaitingRowSinceMs = null
         }
         if (choice == null && !sortAttempted) {
             sortAttempted = true
@@ -336,16 +338,16 @@ object OnDeviceCashLobbySelection {
                 lobby.confirmedAtMs)
             return
         }
-        pageTracker.recordConfirmedPage(lobby.tables)
+        pageTracker.recordConfirmedPage(lobby.visibleRows)
         if (choice == null) {
             if (!pageTracker.canSwipe()) {
                 armed = false
                 current = CashLobbySelectionStatus(CashLobbySelectionPhase.SCAN_EXHAUSTED,
                     "Поиск завершён: ${pageTracker.distinctTablesSeen()} разных столов, " +
-                        "${pageTracker.swipesSent} свайпов, подходящих по лимитам нет")
+                        "${pageTracker.swipesSent} свайпов, нет подтверждённых столов с 4 и более соперниками в пределах лимитов")
                 return
             }
-            pageBeforeSwipe = pageTracker.pageSignature(lobby.tables)
+            pageBeforeSwipe = pageTracker.pageSignature(lobby.visibleRows)
             submitNavigation(context, OneWinCashLobbyNavAction.SWIPE_UP,
                 lobby.sourcePackage, lobby.captureEpoch, lobby.windowGeneration,
                 lobby.confirmedAtMs)

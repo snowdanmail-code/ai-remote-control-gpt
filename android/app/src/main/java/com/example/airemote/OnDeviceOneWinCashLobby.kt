@@ -14,7 +14,7 @@ data class OneWinCashLobbySnapshot(
     val capturedAtMs: Long,
     val confirmedAtMs: Long,
     val tables: List<OneWinCashLobbyTable>,
-    val wholePageStable: Boolean = true
+    val visibleRows: List<OneWinCashLobbyTable> = tables
 ) {
     val authorizesBuyIn: Boolean get() = false
     val authorizesWager: Boolean get() = false
@@ -176,21 +176,20 @@ object OnDeviceOneWinCashLobby {
                     origin.captureEpoch, requireNotNull(origin.windowGeneration),
                     origin.localFrameSequence, nowMs, scan.tables)
                 val p = previous
-                val stable = if (p != null && p.sourcePackage == candidate.sourcePackage &&
+                val page = if (p != null && p.sourcePackage == candidate.sourcePackage &&
                     p.epoch == candidate.epoch && p.generation == candidate.generation &&
                     p.frameSeq < candidate.frameSeq &&
                     candidate.timestamp - p.timestamp in 300..6_000L
-                ) OneWinCashLobbySelector.stableRows(p.tables, candidate.tables) else emptyList()
-                confirmedNew = if (stable.isNotEmpty())
+                ) OneWinCashLobbySelector.confirmPage(p.tables, candidate.tables) else null
+                confirmedNew = page?.let {
                     OneWinCashLobbySnapshot(candidate.sourcePackage, candidate.epoch,
-                        candidate.generation, candidate.timestamp, endMs, stable,
-                        wholePageStable = stable.size == candidate.tables.size &&
-                            stable.size == p?.tables?.size)
-                else null
+                        candidate.generation, candidate.timestamp, endMs, it.confirmedRows,
+                        visibleRows = it.visibleRows)
+                }
                 result = confirmedNew
                 previous = candidate
                 parseDiagnostic = counters + "; кадры=" +
-                    (if (confirmedNew != null) "ДВА СОВПАЛИ" else
+                    (if (confirmedNew != null) "ЛОББИ ПОДТВЕРЖДЕНО" else
                         if (p == null) "ожидаем второй" else "НЕ СОВПАЛИ") +
                     "; подтверждено=${confirmedNew?.tables?.size ?: 0}"
             }

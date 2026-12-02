@@ -236,6 +236,11 @@ object OneWinCashLobbyParser {
     }
 }
 
+data class OneWinCashLobbyPage(
+    val visibleRows: List<OneWinCashLobbyTable>,
+    val confirmedRows: List<OneWinCashLobbyTable>
+)
+
 /**
  * User-chosen financial exposure limits are REQUIRED even for an automated
  * lobby join. This selector never pays the buy-in or places a wager.
@@ -243,8 +248,8 @@ object OneWinCashLobbyParser {
 data class OneWinCashTableLimits(
     val maxBigBlindCents: Long,
     val maxBuyInCents: Long,
-    val minOpponents: Int = 5,
-    val preferredOpponents: Int = 5
+    val minOpponents: Int = 4,
+    val preferredOpponents: Int = 4
 ) {
     fun valid(): Boolean = maxBigBlindCents in 1..100_000 &&
         maxBuyInCents in 1..1_000_000 &&
@@ -258,19 +263,28 @@ data class OneWinLobbyTableChoice(
 )
 
 object OneWinCashLobbySelector {
+    private fun sameRow(old: OneWinCashLobbyTable, row: OneWinCashLobbyTable): Boolean =
+        old.label == row.label && old.totalSeats == row.totalSeats &&
+            old.smallBlindCents == row.smallBlindCents &&
+            old.bigBlindCents == row.bigBlindCents && old.minBuyInCents == row.minBuyInCents &&
+            old.maxBuyInCents == row.maxBuyInCents &&
+            abs(old.buyInOcrBox.centerX() - row.buyInOcrBox.centerX()) <= 12 &&
+            abs(old.buyInOcrBox.centerY() - row.buyInOcrBox.centerY()) <= 12
+
     /** Only a row seen in both frames can supply a tap location. */
     fun stableRows(previous: List<OneWinCashLobbyTable>,
-                   current: List<OneWinCashLobbyTable>): List<OneWinCashLobbyTable> {
-        return current.filter { row ->
+                   current: List<OneWinCashLobbyTable>): List<OneWinCashLobbyTable> =
+        current.filter { row ->
             previous.count { old ->
-                old.label == row.label && old.occupiedSeats == row.occupiedSeats &&
-                    old.totalSeats == row.totalSeats && old.smallBlindCents == row.smallBlindCents &&
-                    old.bigBlindCents == row.bigBlindCents && old.minBuyInCents == row.minBuyInCents &&
-                    old.maxBuyInCents == row.maxBuyInCents &&
-                    abs(old.buyInOcrBox.centerX() - row.buyInOcrBox.centerX()) <= 12 &&
-                    abs(old.buyInOcrBox.centerY() - row.buyInOcrBox.centerY()) <= 12
+                sameRow(old, row) && old.occupiedSeats == row.occupiedSeats
             } == 1
         }
+
+    /** A changing player count is fine for identifying the list, never for tapping a row. */
+    fun confirmPage(previous: List<OneWinCashLobbyTable>,
+                    current: List<OneWinCashLobbyTable>): OneWinCashLobbyPage? {
+        if (current.none { row -> previous.count { sameRow(it, row) } == 1 }) return null
+        return OneWinCashLobbyPage(current, stableRows(previous, current))
     }
 
     /** Positive evidence of empty places can disprove the lobby's occupancy. */
