@@ -17,6 +17,28 @@ class OneWinTableExitEvidenceTest {
     private fun stage(phase: HandStage = HandStage.WAITING, trusted: Boolean = true) =
         HandStateSnapshot(phase, trusted, 8L, 42L, "verified test fixture")
 
+    @Test fun arrowAndZeroStackAreDistinctFromUnknownAndContradictions() {
+        assertEquals(OneWinSeatPresence.EMPTY,
+            OneWinSeatPresencePolicy.classify(false, false, false, true))
+        assertEquals(OneWinSeatPresence.OCCUPIED,
+            OneWinSeatPresencePolicy.classify(false, true, false, false))
+        assertNull(OneWinSeatPresencePolicy.classify(false, false, false, false))
+        assertNull(OneWinSeatPresencePolicy.classify(true, false, false, true))
+        assertNull(OneWinSeatPresencePolicy.classify(false, true, false, true))
+    }
+
+    @Test fun visibleArrowsAreAssignedOnlyToUniqueCalibratedSeats() {
+        fun box(x: Int, y: Int) = NormalizedTextBox(x-20, y-20, x+20, y+20)
+        val seats = mapOf(0 to box(500,235), 1 to box(150,348), 2 to box(850,348),
+            3 to box(850,566), 4 to box(400,817), 5 to box(150,566))
+        val arrows = listOf(OneWinVacantSeatMarker(box(850,645), .94),
+            OneWinVacantSeatMarker(box(133,645), .94))
+        assertEquals(setOf(3,5), OneWinSeatPresencePolicy.matchVacancySeats(arrows, seats))
+        assertTrue(OneWinSeatPresencePolicy.matchVacancySeats(arrows, seats - 0).isEmpty())
+        assertTrue(OneWinSeatPresencePolicy.matchVacancySeats(
+            listOf(arrows[0], arrows[0]), seats).isEmpty())
+    }
+
     @Test fun exitsOnlyAfterThreeSeparateStableFramesAtThreeSeats() {
         val gate = OneWinTableExitEvidenceGate()
         assertFalse(gate.inspect(sample(1, 1000), stage(), 1200, false, false))

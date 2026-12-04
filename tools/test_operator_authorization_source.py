@@ -68,7 +68,14 @@ class OperatorAuthorizationSourceTest(unittest.TestCase):
                         handoff.index('grantForVerifiedEnvironment('))
         service = (BASE / 'CaptureService.kt').read_text()
         capture_start = service.split('private fun startCapture(intent: Intent)', 1)[1]
-        lobby = capture_start.index('OnDeviceCashLobbySelection.start(applicationContext)')
+        # The first call now belongs to verified return-to-lobby, not capture startup.
+        initial_handoff = capture_start.index('val approvedLobbyPackage = intent.getStringExtra')
+        lobby = capture_start.index('OnDeviceCashLobbySelection.start(applicationContext)', initial_handoff)
+        rotation = capture_start[:initial_handoff]
+        self.assertLess(rotation.index('takeConfirmedReturn(applicationContext, origin)'),
+                        rotation.index('OnDeviceCashLobbySelection.start(applicationContext)'))
+        self.assertLess(rotation.index('prepareForTableChange(applicationContext)'),
+                        rotation.index('OnDeviceCashLobbySelection.start(applicationContext)'))
         self.assertLess(capture_start.index('FrameStore.beginActive(requestedEpoch)'), lobby)
         self.assertLess(capture_start.index('LiveGamePermissionGate.packageName() == approvedLobbyPackage'), lobby)
         self.assertLess(capture_start.index('bindVirtualChipCapture(approvedLobbyPackage, requestedEpoch)'), lobby)

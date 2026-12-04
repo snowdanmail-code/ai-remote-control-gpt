@@ -56,7 +56,8 @@ class ChatGptCloudIntegrationSource(unittest.TestCase):
         schedule = (S/'OnDeviceVerifiedGptTurnRequests.kt').read_text()
         self.assertIn('completed(null, "AUTH_IN_PROGRESS_OR_CLOUD_BUSY")\n            return false', sender)
         self.assertIn('.start()\n        return true', sender)
-        self.assertIn('return requestModelText(context, prompt)', decision)
+        self.assertIn('return requestModelText(context, prompt, stillNeeded = stillNeeded, reuseTurnModel = true)', decision)
+        self.assertIn('stillNeeded() && proposalAdmission(review.proposal)', decision)
         self.assertIn('if (key == requested) return false', schedule)
         self.assertIn('if (!started) requested = null\n        return started', schedule)
 

@@ -137,6 +137,15 @@ object OnDeviceAutomaticOcr {
                         }
                         if (fusedPublished) {
                             val profile = OnDeviceRealFrameRegions.activeProfile()
+                            val vacancies = if (profile != null &&
+                                OnDeviceOneWinTableAutoExit.status().phase == OneWinTableExitPhase.WATCHING &&
+                                OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(expectedOrigin))
+                                runCatching { OnDeviceOneWinTableAutoExit.vacancySeats(frame, profile) }.getOrDefault(emptySet())
+                                else emptySet()
+                            if (FrameStore.latest === frame && !OperatorStopStore.isStopped(app)) {
+                                regions?.let { OnDeviceOneWinTableAutoExit.observeSeats(app, ticket, it,
+                                    SystemClock.elapsedRealtime(), frame, vacancies) }
+                            }
                             val hero = OneWinPortraitHeroSeat.inferBottomSeat(profile)
                             if (hero != null && !OperatorStopStore.isStopped(app) &&
                                 LiveGamePermissionGate.permitted() &&
@@ -165,7 +174,7 @@ object OnDeviceAutomaticOcr {
                                     }.toMap()
                                 if (FrameStore.latest === frame)
                                     OnDeviceScreenOpponentHistory.ledger.observe(ticket, handNumber, board, hero, names,
-                                        visible?.actionBadges.orEmpty(), added)
+                                        visible?.actionBadges.orEmpty(), added, vacancies)
                             } else OnDeviceScreenOpponentHistory.ledger.clear()
                             OnDeviceAuthorizedPlayerCycle.offerCapture(app, frame, ticket)
                             OnDeviceAutonomousRuntime.acceptScreenTurn(app, frame, ticket, handNumber,
@@ -229,17 +238,6 @@ object OnDeviceAutomaticOcr {
                                 app.resources.displayMetrics.heightPixels)
                             if (visualTicket != null)
                                 LiveForegroundProbe.activeService()?.offerScopedVisualCheck(visualTicket)
-                        }
-                    }
-                    // Table exit is separate from wagering: the candidate occupancy
-                    // reading is useful only with full measured seat evidence
-                    // and an independently VERIFIED between-hands stage.
-                    if (published && response.isSuccess && !CaptureObservationMode.isSpectator() &&
-                        !OperatorStopStore.isStopped(app)) {
-                        FrameStore.lastRealFrameRegions?.takeIf {
-                            it.frameSequence == ticket.frameSequence
-                        }?.let {
-                            OnDeviceOneWinTableAutoExit.observeSeats(app, ticket, it, finishedAt)
                         }
                     }
                     // Bind a real capture frame to its asynchronous OCR result.

@@ -7,6 +7,37 @@ package com.example.airemote
  */
 enum class OneWinSeatPresence { OCCUPIED, EMPTY }
 
+/** Read-only fusion. An unreadable stack is not a vacancy; conflicting evidence stays unknown. */
+object OneWinSeatPresencePolicy {
+    fun classify(positiveStack: Boolean, zeroStackWithName: Boolean,
+                 emptyText: Boolean, vacancyArrow: Boolean): OneWinSeatPresence? {
+        val occupied = positiveStack || zeroStackWithName
+        val empty = emptyText || vacancyArrow
+        return when {
+            occupied && !empty -> OneWinSeatPresence.OCCUPIED
+            empty && !occupied -> OneWinSeatPresence.EMPTY
+            else -> null
+        }
+    }
+
+    /** Associate a recognized arrow with a unique measured seat. Coordinates are read-only. */
+    fun matchVacancySeats(markers: List<OneWinVacantSeatMarker>,
+                          actionBoxes: Map<Int, NormalizedTextBox>): Set<Int> {
+        if (actionBoxes.size != 6 || actionBoxes.values.any { !it.valid() }) return emptySet()
+        val assigned = mutableListOf<Int>()
+        for (marker in markers) {
+            if (OneWinVacantSeatGeometry.slotFor(marker) == null) continue
+            val box = marker.bounds
+            val matches = actionBoxes.filterValues {
+                kotlin.math.abs(it.centerX() - box.centerX()) <= 125 &&
+                    kotlin.math.abs(it.centerY() - box.centerY()) <= 135
+            }.keys
+            matches.singleOrNull()?.let { assigned.add(it) }
+        }
+        return assigned.groupingBy { it }.eachCount().filterValues { it == 1 }.keys
+    }
+}
+
 data class OneWinExitSeatObservation(
     val packageName: String,
     val epoch: Long,

@@ -62,7 +62,8 @@ internal class ScreenOpponentHistory {
 
     @Synchronized fun observe(ticket: OcrFrameTicket, hand: String?, boardCount: Int?,
                               hero: Int, names: Map<Int, String>, badges: Map<Int, SeatCueAction>,
-                              observedCallPrices: Map<Int, Long> = emptyMap()) {
+                              observedCallPrices: Map<Int, Long> = emptyMap(),
+                              observedVacancies: Set<Int> = emptySet()) {
         val key = T046TableSession(ticket.sourcePackage, ticket.captureEpoch, ticket.windowGeneration)
         if (!key.valid() || hero !in 0..9) return
         if (session != key) {
@@ -82,7 +83,10 @@ internal class ScreenOpponentHistory {
             }
         }
         previous = ticket
-        val normalized = names.filterKeys { it in 0..9 && it != hero }
+        // A positively recognized vacancy ends this seat identity immediately.
+        // Do not restore it from a stale label on the same frame.
+        observedVacancies.filter { it != hero }.forEach { seats.remove(it) }
+        val normalized = names.filterKeys { it in 0..9 && it != hero && it !in observedVacancies }
             .mapValues { (_, raw) -> raw.trim().lowercase() }
             .filterValues { namePattern.matches(it) && it.any(Char::isLetter) &&
                 !it.endsWith('.') && it !in uiWords }

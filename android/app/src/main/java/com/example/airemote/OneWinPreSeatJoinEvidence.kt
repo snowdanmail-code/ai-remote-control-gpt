@@ -29,7 +29,8 @@ object OneWinFreeSeatArrowDetector {
     private val referenceEnergy = reference.sumOf { (it-referenceMean)*(it-referenceMean) }
 
     /** Input is ARGB pixels of a source image resized to 354px across. */
-    fun detect(argb: IntArray, width: Int, height: Int): List<OneWinVacantSeatMarker> {
+    fun detect(argb: IntArray, width: Int, height: Int,
+               seatRegions: List<NormalizedTextBox> = emptyList()): List<OneWinVacantSeatMarker> {
         if (width != REFERENCE_WIDTH || height !in 650..920 ||
             argb.size != width * height) return emptyList()
         val gray = IntArray(argb.size) { i ->
@@ -45,6 +46,10 @@ object OneWinFreeSeatArrowDetector {
         for (y in 90..minOf(height - 45, (height * 84 / 100))) {
             for (x in 21 until width - 21) {
                 if (gray[y * width + x] < 120) continue
+                if (seatRegions.isNotEmpty() && seatRegions.none {
+                    abs(it.centerX() - x * 1000 / width) <= 125 &&
+                        abs(it.centerY() - y * 1000 / height) <= 135
+                }) continue
                 var total = 0.0
                 var totalSq = 0.0
                 var cross = 0.0

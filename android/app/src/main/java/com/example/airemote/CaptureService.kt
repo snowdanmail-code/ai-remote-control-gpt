@@ -189,7 +189,9 @@ class CaptureService : Service() {
                                         lastSignature = null
                                         lastEncode = 0L
                                         lastCardInspectionAt = 0L
-                                        OnDeviceCashLobbySelection.start(applicationContext)
+                                        OnDeviceOneWinTableAutoExit.stop("Возврат в лобби подтверждён")
+                                        val resumed = OnDeviceCashLobbySelection.start(applicationContext)
+                                        if (!resumed) FrameStore.captureError = "Лобби подтверждено, новый поиск не запущен"
                                     }
                                 }
                                 // Arm exit once for each verified automatic seating.

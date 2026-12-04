@@ -2,6 +2,7 @@ package com.example.airemote
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.SystemClock
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
@@ -130,8 +131,29 @@ object OnDeviceOneWinTableAutoExit {
         return true
     }
 
+    // Read the same committed JPEG as the OCR report, never a newer screen.
+    internal fun vacancySeats(frame: FrameInfo, layout: RealFrameCalibration): Set<Int> {
+        if (layout.frameWidth != frame.width || layout.frameHeight != frame.height) return emptySet()
+        val actionBoxes = layout.zones.filter { it.role == RealFieldRole.SEAT_ACTION }
+            .associate { requireNotNull(it.seatIndex) to it.box }
+        if (actionBoxes.size != 6) return emptySet()
+        val bitmap = BitmapFactory.decodeByteArray(frame.jpeg, 0, frame.jpeg.size) ?: return emptySet()
+        try {
+            val h = (bitmap.height.toLong() * 354 / bitmap.width).toInt()
+            if (h !in 650..920) return emptySet()
+            val scaled = Bitmap.createScaledBitmap(bitmap, 354, h, true)
+            try {
+                val pixels = IntArray(354 * h)
+                scaled.getPixels(pixels, 0, 354, 0, 0, 354, h)
+                return OneWinSeatPresencePolicy.matchVacancySeats(
+                    OneWinFreeSeatArrowDetector.detect(pixels, 354, h, actionBoxes.values.toList()), actionBoxes)
+            } finally { if (scaled !== bitmap) scaled.recycle() }
+        } finally { bitmap.recycle() }
+    }
+
     private fun seats(report: RegionObservationReport,
-                      layout: RealFrameCalibration): Map<Int, OneWinSeatPresence>? {
+                      layout: RealFrameCalibration,
+                      vacant: Set<Int>): Map<Int, OneWinSeatPresence>? {
         if (report.status != RegionObservationStatus.OBSERVED) return null
         val ids = layout.zones.filter { it.role == RealFieldRole.SEAT_ACTION }
             .mapNotNull { it.seatIndex }.toSet()
@@ -152,16 +174,24 @@ object OnDeviceOneWinTableAutoExit {
             val empty = action.size == 1 && action.single().text.trim().lowercase() in
                 setOf("сесть", "занять место", "свободно", "пусто",
                     "sit", "sit here", "empty")
-            if (occupied == empty) return null
-            result[seat] = if (occupied) OneWinSeatPresence.OCCUPIED
-                else OneWinSeatPresence.EMPTY
+            val zero = stack.singleOrNull()?.let {
+                (it.amountMinorUnits ?: it.numericValue) == 0L
+            } == true
+            val name = report.fields.singleOrNull {
+                it.role == RealFieldRole.SEAT_NAME && it.seatIndex == seat
+            }?.text?.trim()?.lowercase()
+            val named = name != null && name.any(Char::isLetter) &&
+                name !in setOf("сесть", "пусто", "свободно", "empty", "sit", "фолд", "чек", "рейз", "колл")
+            result[seat] = OneWinSeatPresencePolicy.classify(occupied, zero && named,
+                empty, seat in vacant) ?: return null
         }
         return result
     }
 
     /** Called after exact source/epoch-checked ML Kit OCR publication. */
     @Synchronized fun observeSeats(context: Context, ticket: OcrFrameTicket,
-                                   report: RegionObservationReport, nowMs: Long) {
+                                   report: RegionObservationReport, nowMs: Long,
+                                   frame: FrameInfo, vacant: Set<Int>) {
         if (phase != OneWinTableExitPhase.WATCHING) return
         val layout = OnDeviceRealFrameRegions.activeProfile() ?: return
         val origin = FrameStore.windowOrigin ?: return
@@ -170,9 +200,11 @@ object OnDeviceOneWinTableAutoExit {
             origin.windowGeneration != ticket.windowGeneration ||
             ticket.sourcePackage != layout.expectedPackage ||
             ticket.captureEpoch != FrameStore.captureEpoch ||
-            layout.frameWidth != context.resources.displayMetrics.widthPixels ||
-            layout.frameHeight != context.resources.displayMetrics.heightPixels) return
-        val observation = seats(report, layout)?.let {
+            FrameStore.latest !== frame || frame.seq != ticket.frameSequence ||
+            frame.captureEpoch != ticket.captureEpoch || frame.windowGeneration != ticket.windowGeneration ||
+            report.frameSequence != ticket.frameSequence ||
+            layout.frameWidth != frame.width || layout.frameHeight != frame.height) return
+        val observation = seats(report, layout, vacant)?.let {
             OneWinExitSeatObservation(ticket.sourcePackage, ticket.captureEpoch,
                 ticket.windowGeneration, ticket.frameSequence, ticket.capturedAtMs,
                 heroSeat, it, layout.zones.count { zone -> zone.role == RealFieldRole.SEAT_ACTION })
