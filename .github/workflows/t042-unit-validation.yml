@@ -217,7 +217,7 @@ jobs:
           emulator-options: -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = '36'
-            bash tools/run_snowden_upgrade.sh upgrade/baseline/AI-Remote-Control-GPT-Operator-Console-Code113.apk android/app/build/outputs/apk/debug/app-debug.apk > artifacts/Code114-device-upgrade.log
+            bash tools/run_snowden_upgrade.sh upgrade/baseline/AI-Remote-Control-GPT-Operator-Console-Code113.apk android/app/build/outputs/apk/debug/app-debug.apk 113 114 upgrade/baseline/AI-Remote-Control-GPT-Operator-Console-Code113.apk.sha256 > artifacts/Code114-device-upgrade.log 2>&1
             grep -F 'Verified in-place upgrade 113 -> 114' artifacts/Code114-device-upgrade.log
             adb shell pm clear com.example.airemote.dev > artifacts/Code114-device-reset.log
             grep -Fx Success artifacts/Code114-device-reset.log
