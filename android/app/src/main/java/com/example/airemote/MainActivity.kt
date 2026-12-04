@@ -518,6 +518,9 @@ class MainActivity : Activity() {
                 "Результаты только диагностические, не связаны с постоянным ID.\\n" +
                 observed.ifBlank { "Профили пока не собраны" } + "\n" + popup
         }
+        button("1WIN — ALL-IN, БАНКИ И ИСТОРИЯ РАЗДАЧ") {
+            status.text = OnDeviceRoundReview.summary(this)
+        }
         button("1WIN — РЕЖИМ СТОЛА И ПАНЕЛЬ СТАВКИ (ВИДЕО-ДИАГНОСТИКА)") {
             val ui = OnDeviceOneWinRecordedTableUi.current(SystemClock.elapsedRealtime())
             val visible = ui?.reading

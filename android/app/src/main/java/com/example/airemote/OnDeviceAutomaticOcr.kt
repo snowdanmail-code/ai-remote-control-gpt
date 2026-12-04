@@ -142,6 +142,11 @@ object OnDeviceAutomaticOcr {
                                 OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(expectedOrigin))
                                 runCatching { OnDeviceOneWinTableAutoExit.vacancySeats(frame, profile) }.getOrDefault(emptySet())
                                 else emptySet()
+                            if (FrameStore.latest === frame && !OperatorStopStore.isStopped(app) &&
+                                LiveGamePermissionGate.permitted() &&
+                                OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(expectedOrigin))
+                                OnDeviceRoundReview.observeTable(ticket, handNumber, fused, lines)
+                            else OnDeviceRoundReview.clearTable()
                             val pause = ScreenTablePause.detect(lines)
                             val resultCue = OnDeviceOneWinTableAutoExit.status().phase == OneWinTableExitPhase.WATCHING &&
                                 (pause == null || pause == ScreenTablePause.BETWEEN_HANDS) &&
