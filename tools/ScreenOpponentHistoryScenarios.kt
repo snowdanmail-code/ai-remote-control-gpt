@@ -57,8 +57,13 @@ object ScreenOpponentHistoryScenarios {
         missingNameFrame("hand-price", null, 4_200, 7, SeatCueAction.CALL)
         missingNameFrame("hand-price", null, 4_800, 8, SeatCueAction.CALL)
         check(contextHistory.summaries(key, 8).single().calls == 0)
-        missingNameFrame("next-hand", null, 5_400, 9, null)
+        missingNameFrame("hand-price", null, 5_401, 9, null)
         check(contextHistory.summaries(key, 9).isEmpty())
+        missingNameFrame("hand-price", "PlayerBlue", 6_000, 10, null)
+        missingNameFrame("hand-price", "PlayerBlue", 6_600, 11, null)
+        check(contextHistory.summaries(key, 11).single().folds == 1)
+        missingNameFrame("next-hand", null, 7_200, 12, null)
+        check(contextHistory.summaries(key, 12).isEmpty())
 
         println("ScreenOpponentHistoryScenarios passed")
     }
