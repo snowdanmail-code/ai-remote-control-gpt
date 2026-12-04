@@ -75,6 +75,8 @@ object OnDeviceOneWinPreSeatScanner {
             origin.windowGeneration == confirmedSeatedWindow &&
             FrameStore.captureEpoch == epoch &&
             FrameStore.isCapturing
+    @Synchronized fun verifiedSeatingSerial(origin: WindowOriginAssessment): Long? =
+        session.takeIf { verifiedSeatedIn(origin) }
     @Synchronized fun active(): Boolean =
         status.phase !in setOf(OneWinPreSeatPhase.OFF, OneWinPreSeatPhase.CANCELLED,
             OneWinPreSeatPhase.BLOCKED, OneWinPreSeatPhase.SEATED)

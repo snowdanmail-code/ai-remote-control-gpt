@@ -124,6 +124,7 @@ class CaptureService : Service() {
             require(width > 0 && height > 0)
             worker = HandlerThread("OnPhoneCapture").apply { start() }
             reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            var lastExitArmSeatSerial: Long? = null
             reader!!.setOnImageAvailableListener({ images ->
                 val image = images.acquireLatestImage() ?: return@setOnImageAvailableListener
                 try {
@@ -175,6 +176,32 @@ class CaptureService : Service() {
                                 // color pattern is NEVER table identity or tap permission.
                                 // Enforce a bounded wait after every UI menu or
                                 // scrolling gesture even if OCR produces no text.
+                                // Confirmed lobby -> retire old table -> start fresh selection.
+                                if (OnDeviceOneWinTableAutoExit.takeConfirmedReturn(applicationContext, origin)) {
+                                    if (OnDeviceAutonomousRuntime.prepareForTableChange(applicationContext)) {
+                                        OnDeviceOneWinPreSeatScanner.stop("Смена стола")
+                                        OnDeviceCashLobbySelection.reset("Смена стола")
+                                        OnDeviceOneWinCashLobby.reset()
+                                        OnDeviceOneWinRecordedTableUi.reset()
+                                        OnDeviceHandState.reset("Смена стола")
+                                        OnDeviceStageBridge.reset("Смена стола")
+                                        FrameStore.invalidateOccludedSurface(captureEpoch, origin)
+                                        lastSignature = null
+                                        lastEncode = 0L
+                                        lastCardInspectionAt = 0L
+                                        OnDeviceCashLobbySelection.start(applicationContext)
+                                    }
+                                }
+                                // Arm exit once for each verified automatic seating.
+                                val seatedSerial = OnDeviceOneWinPreSeatScanner.verifiedSeatingSerial(origin)
+                                if (seatedSerial != null && seatedSerial != lastExitArmSeatSerial &&
+                                    (OnDeviceCashLobbySelection.canContinueScreenAuto() ||
+                                        OnDeviceAutonomousRuntime.screenModeActive())) {
+                                    val hero = OneWinPortraitHeroSeat.inferBottomSeat(OnDeviceRealFrameRegions.activeProfile())
+                                    if (OnDeviceOneWinTableAutoExit.active() ||
+                                        (hero != null && OnDeviceOneWinTableAutoExit.arm(applicationContext, hero)))
+                                        lastExitArmSeatSerial = seatedSerial
+                                }
                                 OnDeviceCashLobbySelection.onCaptureTick(now)
                                 // Cash-game lobby is NOT a game table. Only a
                                 // separately armed, budget-capped lobby selector

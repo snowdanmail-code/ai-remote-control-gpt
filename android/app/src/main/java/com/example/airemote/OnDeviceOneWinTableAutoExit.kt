@@ -35,6 +35,7 @@ object OnDeviceOneWinTableAutoExit {
     private var menuCandidateWindow = -1L
     private var confirmCandidate: Pair<Long, OneWinExitConfirmationDialog>? = null
     private var confirmCandidateWindow = -1L
+    private var returnedConsumed = false
     private var lobbyCandidateAtMs = -1L
     private var lobbyCandidateWindow = -1L
     private var confirmedLeaveBox: NormalizedTextBox? = null
@@ -46,7 +47,23 @@ object OnDeviceOneWinTableAutoExit {
     @Volatile private var state = OneWinTableExitStatus(
         OneWinTableExitPhase.OFF, "Контроль выхода отключён")
 
-    @Synchronized fun status(): OneWinTableExitStatus = state
+    fun status(): OneWinTableExitStatus = state
+    fun transitionInProgress(): Boolean = state.phase in setOf(
+        OneWinTableExitPhase.OPEN_PENDING, OneWinTableExitPhase.WAITING_MENU,
+        OneWinTableExitPhase.LEAVE_PENDING, OneWinTableExitPhase.WAITING_CONFIRMATION,
+        OneWinTableExitPhase.CONFIRM_PENDING, OneWinTableExitPhase.WAITING_LOBBY,
+        OneWinTableExitPhase.RETURNED)
+
+    // The capture worker consumes the confirmed return once, outside the OCR callback.
+    @Synchronized fun takeConfirmedReturn(context: Context, origin: WindowOriginAssessment): Boolean {
+        if (phase != OneWinTableExitPhase.RETURNED || returnedConsumed ||
+            !origin.safeForLocalDiagnostics || origin.observedPackage != source ||
+            origin.captureEpoch != epoch || origin.windowGeneration != lobbyCandidateWindow ||
+            !FrameStore.isCapturing || OperatorStopStore.isStopped(context) ||
+            !LiveGamePermissionGate.permitted() || CaptureObservationMode.isSpectator()) return false
+        returnedConsumed = true
+        return true
+    }
     @Synchronized fun active(): Boolean = phase !in setOf(
         OneWinTableExitPhase.OFF, OneWinTableExitPhase.BLOCKED,
         OneWinTableExitPhase.RETURNED)
@@ -71,6 +88,7 @@ object OnDeviceOneWinTableAutoExit {
         menuCandidateWindow = -1L
         confirmCandidate = null
         confirmCandidateWindow = -1L
+        returnedConsumed = false
         lobbyCandidateAtMs = -1L
         lobbyCandidateWindow = -1L
         recheck.reset()

@@ -661,8 +661,13 @@ object ChatGptCloudBridge {
      * One existing OAuth/Responses request path for both manual advisory text
      * and a typed decision. This never dispatches an Android gesture.
      */
+    private data class TurnModelCache(val generation: Int, val bearerDigest: String,
+                                      val slug: String, val viaDoh: Boolean, val atMs: Long)
+    @Volatile private var turnModelCache: TurnModelCache? = null
+
     private fun requestModelText(context: Context, prompt: String,
                                  stillNeeded: () -> Boolean = { true },
+                                 reuseTurnModel: Boolean = false,
                                  completed: (CloudTextReply?, String?) -> Unit): Boolean {
         appContext = context.applicationContext
         if (prompt.isBlank() || prompt.length > 1600) {
@@ -692,7 +697,21 @@ object ChatGptCloudBridge {
                 phase = ChatGptCloudStep.MODELS
                 cloudDiagnostic(generation, "CLOUD_MODELS: загрузка моделей")
                 lastModelsUsedDoh = false
-                val slug = chooseModel(getJson("https://api.openai.com/v1/models", bearer))
+                val bearerDigest = if (reuseTurnModel) java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(bearer.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+                    else ""
+                val cached = turnModelCache?.takeIf { reuseTurnModel &&
+                    it.generation == generation && it.bearerDigest == bearerDigest &&
+                    tokenReadyAt - it.atMs in 0L..60_000L }
+                val slug = if (cached != null) {
+                    lastModelsUsedDoh = cached.viaDoh
+                    cached.slug
+                } else {
+                    chooseModel(getJson("https://api.openai.com/v1/models", bearer)).also {
+                        if (reuseTurnModel) turnModelCache = TurnModelCache(generation, bearerDigest,
+                            it, lastModelsUsedDoh, SystemClock.elapsedRealtime())
+                    }
+                }
                 if (!stillNeeded()) return@Thread
                 val modelReadyAt = SystemClock.elapsedRealtime()
                 phase = ChatGptCloudStep.RESPONSES
@@ -725,6 +744,7 @@ object ChatGptCloudBridge {
                     reply = CloudTextReply(slug, answer, receivedAt, timing)
                 }
             } catch (ex: Exception) {
+                if (reuseTurnModel) turnModelCache = null
                 if (generation == operations.generation()) {
                     val message = describe(ex, phase)
                     val priorAuth = if (phase == ChatGptCloudStep.SESSION &&
@@ -818,6 +838,10 @@ object ChatGptCloudBridge {
         turnContext: T054GptTurnBoundContext? = null,
         observedSeatActions: Map<Int, SeatCueAction> = emptyMap(),
         screenOpponents: List<ScreenOpponentSummary> = emptyList(),
+        stillNeeded: () -> Boolean = { true },
+        proposalAdmission: (PlayerModelProposal) -> Boolean = { proposal ->
+            OnDeviceAutonomousRuntime.offerFrameBoundModelAdvice(context.applicationContext, proposal)
+        },
         report: (T043GptDecisionContract.Review) -> Unit
     ): Boolean {
         val prompt = T043GptDecisionContract.buildPrompt(observation, cards,
@@ -828,7 +852,7 @@ object ChatGptCloudBridge {
             report(T043GptDecisionContract.Review(false, "UNVERIFIED_OR_STALE_TURN"))
             return false
         }
-        return requestModelText(context, prompt) { reply, error ->
+        return requestModelText(context, prompt, stillNeeded = stillNeeded, reuseTurnModel = true) { reply, error ->
             if (reply == null) {
                 report(T043GptDecisionContract.Review(false, "CLOUD_FAILURE: ${error ?: "UNKNOWN"}"))
                 return@requestModelText
@@ -840,8 +864,7 @@ object ChatGptCloudBridge {
                 report(review)
                 return@requestModelText
             }
-            val offered = OnDeviceAutonomousRuntime.offerFrameBoundModelAdvice(
-                context.applicationContext, review.proposal)
+            val offered = stillNeeded() && proposalAdmission(review.proposal)
             report(if (offered) review else
                 T043GptDecisionContract.Review(false, "MODEL_MAILBOX_REJECTED"))
         }

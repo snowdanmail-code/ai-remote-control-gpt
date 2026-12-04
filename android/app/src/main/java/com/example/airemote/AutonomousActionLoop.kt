@@ -108,6 +108,19 @@ class AutonomousActionLoop(
         try { transport.stop() } catch (_: Exception) { }
     }
 
+    /** Retire a settled table without stopping the authorized capture session. */
+    @Synchronized fun retireSettledTable(): Boolean {
+        if (pendingCommand != null || current.state in setOf(AutoLoopState.WAITING_FOR_RESULT,
+                AutoLoopState.BLOCKED_UNCERTAIN, AutoLoopState.BLOCKED_CONTEXT)) return false
+        abortRequested = true
+        armed = false
+        context = null
+        usedTurns.clear()
+        pendingTurn = null
+        current = AutonomousLoopResult(AutoLoopState.STOPPED, "Стол завершён")
+        return true
+    }
+
     /** Must only be called after the durable operator ARM and external permission checks. */
     @Synchronized fun arm(operatorConsented: Boolean, externalAutomationAllowed: Boolean): Boolean {
         if (!operatorConsented || !externalAutomationAllowed || armed) return false

@@ -322,6 +322,7 @@ object OnDeviceAutonomousRuntime {
             origin.observedPackage != ticket.sourcePackage ||
             origin.windowGeneration != ticket.windowGeneration ||
             origin.captureEpoch != ticket.captureEpoch) return
+        if (OnDeviceOneWinTableAutoExit.transitionInProgress()) return
         if (controller == null && OnDeviceCashLobbySelection.canContinueScreenAuto()) {
             val blocker = when {
                 !OnDeviceRealFrameRegions.configured() -> "нет калибровки игрового экрана"
@@ -424,6 +425,33 @@ object OnDeviceAutonomousRuntime {
             latestTurnCycle = turnTimeline.snapshot(now)
         }
         lastStatus = result
+    }
+
+    /** A table change preserves existing permission and capture, unlike STOP. */
+    @Synchronized fun prepareForTableChange(context: Context): Boolean {
+        if (OperatorStopStore.isStopped(context) || !FrameStore.isCapturing ||
+            !LiveGamePermissionGate.permitted() || CaptureObservationMode.isSpectator() ||
+            OnDeviceLiveActionControl.guard.hasUnconfirmedAction() ||
+            controller?.retireSettledTable() == false) return false
+        controller = null
+        screenArmed = false
+        screenPause = null
+        pendingTurnObservation = null
+        OnDeviceVerifiedGptTurnRequests.reset()
+        modelProposals.clear()
+        screenSource.reset()
+        OnDeviceVerifiedDispatchAdmission.clear()
+        OnDeviceOneWinVisualEffects.observer.clear()
+        OnDeviceScreenOpponentHistory.ledger.clear()
+        OnDeviceOpponentPopupOcr.reset()
+        OnDeviceOpponentProfileSweep.reset("Смена стола")
+        OnDeviceOneWinPostSeatStudy.reset("Смена стола")
+        OnDevicePlayerContextBuffer.memory.clear()
+        turnTimeline.reset("Смена стола")
+        identityBinding?.reset()
+        latestTurnCycle = turnTimeline.snapshot(SystemClock.elapsedRealtime())
+        lastStatus = AutonomousLoopResult(AutoLoopState.STOPPED, "Стол завершён; новый поиск")
+        return !OperatorStopStore.isStopped(context) && LiveGamePermissionGate.permitted()
     }
 
     /** Nonblocking emergency cancellation: do not wait for a slow strategy. */

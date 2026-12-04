@@ -15,10 +15,12 @@ object OnDeviceVerifiedGptTurnRequests {
     )
 
     private var requested: TurnKey? = null
+    @Volatile private var requestSerial = 0L
     @Volatile private var lastReason = "GPT: ожидание подтверждённого хода"
     @Volatile private var opponentStatus = "накапливаем наблюдения"
 
     @Synchronized fun reset() {
+        requestSerial++
         requested = null
         lastReason = "GPT: сеанс остановлен"
         opponentStatus = "накапливаем наблюдения"
@@ -77,15 +79,23 @@ object OnDeviceVerifiedGptTurnRequests {
             "наблюдаемых мест: ${screenProfiles.size}, с оценкой стиля: $classified"
         }
         requested = key
+        val serial = ++requestSerial
         lastReason = "GPT: анализ подтверждённого хода"
         val started = ChatGptCloudBridge.askVerifiedTurnDecision(
             context.applicationContext, observation, cards, profiles,
             sessionStats, handSeats, verifiedActorSeatRefs,
             observedSeatActions = observedSeatActions,
-            screenOpponents = screenProfiles
+            screenOpponents = screenProfiles,
+            stillNeeded = { requestSerial == serial && !OperatorStopStore.isStopped(context) },
+            proposalAdmission = { proposal ->
+                synchronized(this) {
+                    requestSerial == serial && requested == key &&
+                        OnDeviceAutonomousRuntime.offerFrameBoundModelAdvice(context.applicationContext, proposal)
+                }
+            }
         ) { result ->
             synchronized(this) {
-                if (requested == key)
+                if (requestSerial == serial && requested == key)
                     lastReason = if (result.accepted)
                         "GPT: кандидат сохранён; ожидается новый проверенный кадр"
                     else "GPT: ${result.reason}"

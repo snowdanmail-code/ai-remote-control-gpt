@@ -10,7 +10,8 @@ import java.io.ByteArrayOutputStream
  * the Latin-only card/action OCR pipeline. It NEVER produces gestures.
  * The same native Tesseract worker is shared with lobby/exit diagnostics,
  * so the work is bounded to a narrow lower-screen crop and one
- * scan approximately every 1.2 seconds when the OCR worker is free.
+ * scan every 1.2 seconds, or 650 ms in active player mode when the worker is free.
+ * Two-frame confirmation is unchanged.
  */
 object OnDeviceOneWinRecordedTableUi {
     private const val INTERVAL_MS = 1_200L
@@ -50,7 +51,8 @@ object OnDeviceOneWinRecordedTableUi {
             origin.windowGeneration == null) return
         val token: Long
         synchronized(this) {
-            if (busy || atMs - lastStarted < INTERVAL_MS) return
+            val interval = if (OnDeviceAutonomousRuntime.screenModeActive()) 650L else INTERVAL_MS
+            if (busy || atMs - lastStarted < interval) return
             token = generation
             busy = true
             lastStarted = atMs
