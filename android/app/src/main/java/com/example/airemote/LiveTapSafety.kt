@@ -80,14 +80,36 @@ object LiveGamePermissionGate {
     @Volatile private var permittedExternalAutomation = false
     @Volatile private var verifiedInstalledPackage: String? = null
 
-    @Synchronized fun grantForVerifiedEnvironment(packageName: String, platformExplicitlyPermits: Boolean) {
+    private var pendingVirtualChipApproval = false
+    private var virtualChipCaptureEpoch: Long? = null
+
+    @Synchronized fun grantForVerifiedEnvironment(
+        packageName: String, platformExplicitlyPermits: Boolean,
+        operatorConfirmedVirtualOnly: Boolean = false, activeCaptureEpoch: Long? = null
+    ) {
         val plausiblePackage = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
         permittedExternalAutomation = platformExplicitlyPermits && plausiblePackage.matches(packageName)
         verifiedInstalledPackage = if (permittedExternalAutomation) packageName else null
+        val confirmed = permittedExternalAutomation && operatorConfirmedVirtualOnly
+        pendingVirtualChipApproval = confirmed && activeCaptureEpoch == null
+        virtualChipCaptureEpoch = if (confirmed) activeCaptureEpoch else null
     }
+
+    @Synchronized fun bindVirtualChipCapture(packageName: String, captureEpoch: Long) {
+        if (!pendingVirtualChipApproval || packageName != verifiedInstalledPackage) return
+        pendingVirtualChipApproval = false
+        virtualChipCaptureEpoch = captureEpoch
+    }
+
+    @Synchronized fun permitsVirtualChipActions(packageName: String, captureEpoch: Long): Boolean =
+        permittedExternalAutomation && verifiedInstalledPackage == packageName &&
+            virtualChipCaptureEpoch == captureEpoch
+
     @Synchronized fun revoke() {
         permittedExternalAutomation = false
         verifiedInstalledPackage = null
+        pendingVirtualChipApproval = false
+        virtualChipCaptureEpoch = null
     }
     fun permitted(): Boolean = permittedExternalAutomation
     fun packageName(): String? = verifiedInstalledPackage

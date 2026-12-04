@@ -7,7 +7,7 @@ app=com.example.airemote.dev
 main="$app/com.example.airemote.MainActivity"
 tools="$ANDROID_HOME/build-tools/35.0.0"
 
-printf '%s  %s\n' '87a854b03f17397db5b53234a9e997765732ed32fed7f540994d8c590447880a' "$old_apk" | sha256sum -c
+printf '%s  %s\n' 'e3a7712b04cae6b97d671b3911f78f569aed5e6fa01c8504cbfa0558fde96291' "$old_apk" | sha256sum -c
 for apk in "$old_apk" "$new_apk"; do
     "$tools/apksigner" verify --print-certs "$apk" |
         grep -F 'certificate SHA-256 digest: 511567f44b5e527b8b388d0ea2a66ad30725a856ef76670c027b88c25007cd2c'
@@ -17,7 +17,7 @@ done
 adb install "$old_apk"
 old_launch="$(adb shell am start -W -n "$main" | tr -d '\r')"
 grep -qx 'Status: ok' <<< "$old_launch"
-adb shell dumpsys package "$app" | grep -F 'versionCode=104' > /dev/null
+adb shell dumpsys package "$app" | grep -F 'versionCode=111' > /dev/null
 adb shell am force-stop "$app"
 adb shell run-as "$app" mkdir -p shared_prefs
 
@@ -63,7 +63,7 @@ grep -q 'name="y_fraction" value="0.31"' <<< "$before"
 adb install -r "$new_apk"
 new_launch="$(adb shell am start -W -n "$main" | tr -d '\r')"
 grep -qx 'Status: ok' <<< "$new_launch"
-adb shell dumpsys package "$app" | grep -F 'versionCode=111' > /dev/null
+adb shell dumpsys package "$app" | grep -F 'versionCode=112' > /dev/null
 test "$(preferences)" = "$before"
 adb shell am force-stop "$app"
 adb exec-out run-as "$app" cat databases/hand_learning_v1.db > "$fixture_dir/after.db"
@@ -79,4 +79,4 @@ with sqlite3.connect(sys.argv[1]) as db:
     print("Retained SQLite rows; schema version", db.execute("PRAGMA user_version").fetchone()[0])
 PYCODE
 sha256sum "$new_apk"
-echo 'Verified in-place upgrade 104 -> 111, STOP, overlay position, training preferences and SQLite rows intact'
+echo 'Verified in-place upgrade 111 -> 112, STOP, overlay position, training preferences and SQLite rows intact'

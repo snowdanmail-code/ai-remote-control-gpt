@@ -805,10 +805,9 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         main.post {
             fun reject() { finished(false) }
             val now = SystemClock.elapsedRealtime()
-            // OCR amounts and operator consent cannot establish that a debit
-            // is for play chips. A trusted provider must attest that before
-            // this transport can support CONFIRM_OK.
-            if (ticket.purpose == OneWinBuyInTapPurpose.CONFIRM_OK ||
+            if ((ticket.purpose == OneWinBuyInTapPurpose.CONFIRM_OK &&
+                    !LiveGamePermissionGate.permitsVirtualChipActions(
+                        ticket.sourcePackage, ticket.captureEpoch)) ||
                 !OnDeviceOneWinPreSeatScanner.buyInTicketMatches(ticket, now) ||
                 !FrameStore.isCapturing ||
                 OperatorStopStore.isStopped(applicationContext) ||
@@ -896,6 +895,65 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 }
             }, main)
             if (!submitted) finishOnce(false)
+        }
+    }
+
+    internal fun checkOneWinWaitBigBlind(
+        ticket: OcrFrameTicket, allowClick: Boolean,
+        report: (OneWinWaitBigBlindResult) -> Unit
+    ) {
+        main.post {
+            fun availableContext(): Boolean {
+                val origin = FrameStore.windowOrigin ?: return false
+                return !OperatorStopStore.isStopped(applicationContext) &&
+                    !CaptureObservationMode.isSpectator() && FrameStore.isCapturing &&
+                    FrameStore.captureEpoch == ticket.captureEpoch &&
+                    LiveGamePermissionGate.permitsVirtualChipActions(ticket.sourcePackage, ticket.captureEpoch) &&
+                    origin.safeForLocalDiagnostics && origin.observedPackage == ticket.sourcePackage &&
+                    origin.windowGeneration == ticket.windowGeneration &&
+                    SystemClock.elapsedRealtime() - ticket.capturedAtMs in 0L..6_000L
+            }
+
+            fun inspect(): OneWinWaitBigBlindResult {
+                if (!availableContext()) return OneWinWaitBigBlindResult.UNAVAILABLE
+                val root = rootInActiveWindow ?: return OneWinWaitBigBlindResult.UNAVAILABLE
+                LiveForegroundProbe.recordRoot(root, SystemClock.elapsedRealtime())
+                val foreground = LiveForegroundProbe.snapshot()
+                if (root.packageName?.toString() != ticket.sourcePackage ||
+                    foreground?.packageName != ticket.sourcePackage ||
+                    foreground.windowGeneration != ticket.windowGeneration)
+                    return OneWinWaitBigBlindResult.UNAVAILABLE
+
+                val queue = ArrayDeque<AccessibilityNodeInfo>()
+                queue.add(root)
+                var found: AccessibilityNodeInfo? = null
+                var seen = 0
+                while (queue.isNotEmpty() && seen++ < PlayerNativeControlEvidence.MAX_SCANNED_NODES) {
+                    val node = queue.removeFirst()
+                    if (node.isVisibleToUser && node.isEnabled && node.isCheckable &&
+                        node.packageName?.toString() == ticket.sourcePackage &&
+                        (OneWinWaitBigBlindControl.matches(node.text) ||
+                            OneWinWaitBigBlindControl.matches(node.contentDescription))) {
+                        if (found != null) return OneWinWaitBigBlindResult.UNAVAILABLE
+                        found = node
+                    }
+                    for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+                }
+                val checkbox = found ?: return OneWinWaitBigBlindResult.UNAVAILABLE
+                if (queue.isNotEmpty() || !availableContext()) return OneWinWaitBigBlindResult.UNAVAILABLE
+                if (!checkbox.isChecked) return OneWinWaitBigBlindResult.ALREADY_OFF
+                if (!allowClick || !checkbox.isClickable ||
+                    !OnDeviceOneWinPreSeatScanner.mayDisableWaitBigBlind(ticket) ||
+                    OnDeviceLiveActionControl.guard.hasUnconfirmedAction() ||
+                    LocalPlayerCheckPilot.isActive() || !availableContext())
+                    return OneWinWaitBigBlindResult.STILL_ON
+
+                // Consume the single click even if Android cannot report a result.
+                // The next frame must independently read the unchecked state.
+                runCatching { checkbox.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+                return OneWinWaitBigBlindResult.CLICK_SENT
+            }
+            report(runCatching { inspect() }.getOrDefault(OneWinWaitBigBlindResult.UNAVAILABLE))
         }
     }
 

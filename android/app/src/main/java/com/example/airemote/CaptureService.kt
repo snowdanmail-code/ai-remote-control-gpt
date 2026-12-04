@@ -546,6 +546,7 @@ class CaptureService : Service() {
             val approvedLobbyPackage = intent.getStringExtra(EXTRA_APPROVED_LOBBY_PACKAGE)
             if (approvedLobbyPackage != null &&
                 LiveGamePermissionGate.packageName() == approvedLobbyPackage) {
+                LiveGamePermissionGate.bindVirtualChipCapture(approvedLobbyPackage, requestedEpoch)
                 OnDeviceCashLobbySelection.start(applicationContext)
             }
             OnDeviceIncidentRecorder.record(applicationContext, IncidentCode.CAPTURE_STARTED,

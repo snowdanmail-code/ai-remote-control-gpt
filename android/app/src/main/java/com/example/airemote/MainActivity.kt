@@ -1159,7 +1159,9 @@ class MainActivity : Activity() {
                     status.text = "Разрешение не выдано: $result. Откройте игру и повторите."
                 } else {
                     LiveGamePermissionGate.grantForVerifiedEnvironment(
-                        requireNotNull(recent.packageName), platformExplicitlyPermits = true)
+                        requireNotNull(recent.packageName), platformExplicitlyPermits = true,
+                        operatorConfirmedVirtualOnly = request.operatorConfirmedVirtualOnly,
+                        activeCaptureEpoch = FrameStore.captureEpoch.takeIf { FrameStore.isCapturing })
                     status.text = if (!LiveGamePermissionGate.permitted()) {
                         "Разрешение не удалось включить"
                     } else if (OneWinCashLobbyLimitsStore.read(this) == null) {
@@ -1672,7 +1674,8 @@ class MainActivity : Activity() {
                 status.text = "Сессия остановлена."
                 return
             }
-            LiveGamePermissionGate.grantForVerifiedEnvironment(launch.target.pkg, platformExplicitlyPermits = true)
+            LiveGamePermissionGate.grantForVerifiedEnvironment(
+                launch.target.pkg, platformExplicitlyPermits = true, operatorConfirmedVirtualOnly = true)
             if (!LiveGamePermissionGate.permitted()) {
                 guidedLaunch = null
                 status.text = "Не удалось разрешить управление выбранным приложением."

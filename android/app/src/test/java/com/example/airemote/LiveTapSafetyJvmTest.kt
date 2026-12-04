@@ -46,4 +46,34 @@ class LiveTapSafetyJvmTest {
         LiveGamePermissionGate.grantForVerifiedEnvironment("com.example.authorizedgame", false)
         assertFalse(LiveGamePermissionGate.permitted())
     }
+
+    @Test fun virtualChipApprovalCannotMoveToAnotherCapture() {
+        val gate = LiveGamePermissionGate
+        gate.revoke()
+        try {
+            gate.grantForVerifiedEnvironment("com.example.poker", true)
+            gate.bindVirtualChipCapture("com.example.poker", 3L)
+            assertFalse(gate.permitsVirtualChipActions("com.example.poker", 3L))
+
+            gate.grantForVerifiedEnvironment("com.example.poker", true, operatorConfirmedVirtualOnly = true)
+            assertFalse(gate.permitsVirtualChipActions("com.example.poker", 3L))
+            gate.bindVirtualChipCapture("com.example.other", 3L)
+            assertFalse(gate.permitsVirtualChipActions("com.example.other", 3L))
+            gate.bindVirtualChipCapture("com.example.poker", 3L)
+            assertTrue(gate.permitsVirtualChipActions("com.example.poker", 3L))
+            gate.bindVirtualChipCapture("com.example.poker", 4L)
+            assertFalse(gate.permitsVirtualChipActions("com.example.poker", 4L))
+            gate.revoke()
+            assertFalse(gate.permitsVirtualChipActions("com.example.poker", 3L))
+        } finally {
+            gate.revoke()
+        }
+    }
+
+    @Test fun waitBigBlindRequiresTheExactControlLabel() {
+        assertTrue(OneWinWaitBigBlindControl.matches("  Дождаться ББ "))
+        assertTrue(OneWinWaitBigBlindControl.matches("Wait for big blind"))
+        assertFalse(OneWinWaitBigBlindControl.matches("Ставка ББ"))
+        assertFalse(OneWinWaitBigBlindControl.matches("Дождаться конца раздачи"))
+    }
 }
