@@ -142,9 +142,14 @@ object OnDeviceAutomaticOcr {
                                 OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(expectedOrigin))
                                 runCatching { OnDeviceOneWinTableAutoExit.vacancySeats(frame, profile) }.getOrDefault(emptySet())
                                 else emptySet()
+                            val pause = ScreenTablePause.detect(lines)
+                            val resultCue = OnDeviceOneWinTableAutoExit.status().phase == OneWinTableExitPhase.WATCHING &&
+                                (pause == null || pause == ScreenTablePause.BETWEEN_HANDS) &&
+                                OneWinScreenRoundEndCue.positive(lines) &&
+                                runCatching { OnDeviceOneWinTableAutoExit.resultPanelQuiet(frame) }.getOrDefault(false)
                             if (FrameStore.latest === frame && !OperatorStopStore.isStopped(app)) {
                                 regions?.let { OnDeviceOneWinTableAutoExit.observeSeats(app, ticket, it,
-                                    SystemClock.elapsedRealtime(), frame, vacancies) }
+                                    SystemClock.elapsedRealtime(), frame, vacancies, handNumber, resultCue) }
                             }
                             val hero = OneWinPortraitHeroSeat.inferBottomSeat(profile)
                             if (hero != null && !OperatorStopStore.isStopped(app) &&
@@ -177,8 +182,7 @@ object OnDeviceAutomaticOcr {
                                         visible?.actionBadges.orEmpty(), added, vacancies)
                             } else OnDeviceScreenOpponentHistory.ledger.clear()
                             OnDeviceAuthorizedPlayerCycle.offerCapture(app, frame, ticket)
-                            OnDeviceAutonomousRuntime.acceptScreenTurn(app, frame, ticket, handNumber,
-                                ScreenTablePause.detect(response.getOrNull()?.lines.orEmpty()))
+                            OnDeviceAutonomousRuntime.acceptScreenTurn(app, frame, ticket, handNumber, pause)
                         }
                         if (fusedPublished && fused != null && !OperatorStopStore.isStopped(app)) {
                             OnDeviceOneWinVisualEffects.observer.observe(

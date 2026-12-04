@@ -39,6 +39,36 @@ class OneWinTableExitEvidenceTest {
             listOf(arrows[0], arrows[0]), seats).isEmpty())
     }
 
+    @Test fun screenExitNeedsStableSeatsAndTwoResultFramesOfTheSameHand() {
+        val gate = OneWinScreenExitEvidenceGate()
+        assertFalse(gate.inspect(sample(1, 1000), "123456", false, 1100, false, false))
+        assertFalse(gate.inspect(sample(2, 2500), "123456", true, 2600, false, false))
+        assertTrue(gate.inspect(sample(3, 4000), "123456", true, 4100, false, false))
+        assertTrue(gate.permitsCurrent("com.example.onetable", 5, 2, 3, 4200))
+        assertFalse(gate.permitsCurrent("com.example.onetable", 5, 2, 4, 4200))
+        assertFalse(gate.permitsCurrent("com.example.onetable", 5, 2, 3, 5600))
+        assertFalse(gate.inspect(sample(4, 5500), "123457", true, 5600, false, false))
+        assertFalse(gate.inspect(sample(5, 7000), "123457", true, 7100, false, true))
+    }
+
+    @Test fun resultControlsAreNotAnAutoFoldOrAnActiveTurn() {
+        val show = line("Открыть карты", 640, 945, 220)
+        val hide = line("Скрыть карты при выигрыше", 250, 945, 350)
+        val winner = line("Победитель", 700, 570, 190)
+        assertFalse(OneWinScreenRoundEndCue.positive(listOf(show)))
+        assertFalse(OneWinScreenRoundEndCue.positive(listOf(line("Автофолд", 35, 945))))
+        assertTrue(OneWinScreenRoundEndCue.positive(listOf(show, hide)))
+        assertTrue(OneWinScreenRoundEndCue.positive(listOf(show, winner)))
+        assertFalse(OneWinScreenRoundEndCue.positive(listOf(show, hide, line("Колл 0.02", 35, 945))))
+    }
+
+    @Test fun pausePriorityAndAutoFoldAreDistinct() {
+        val show = line("Открыть карты", 640, 945, 220)
+        val reconnect = line("Нет соединения", 400, 500, 240)
+        assertEquals(ScreenTablePause.RECONNECTING, ScreenTablePause.detect(listOf(show, reconnect)))
+        assertEquals(ScreenTablePause.MISSED_TURN, ScreenTablePause.detect(listOf(line("Автофолд", 35, 945))))
+    }
+
     @Test fun exitsOnlyAfterThreeSeparateStableFramesAtThreeSeats() {
         val gate = OneWinTableExitEvidenceGate()
         assertFalse(gate.inspect(sample(1, 1000), stage(), 1200, false, false))

@@ -1,10 +1,11 @@
 package com.example.airemote
 
 internal enum class ScreenTablePause {
-    RECONNECTING, BETWEEN_HANDS, SITTING_OUT, RESEATING, NO_CHIPS, SIDE_POTS;
+    RECONNECTING, BETWEEN_HANDS, SITTING_OUT, RESEATING, NO_CHIPS, SIDE_POTS, MISSED_TURN;
 
     companion object {
         fun detect(lines: List<PositionedOcrLine>): ScreenTablePause? {
+            val observed = mutableSetOf<ScreenTablePause>()
             for (line in lines) {
                 if (!line.box.valid()) continue
                 val text = line.text.trim().lowercase()
@@ -17,13 +18,15 @@ internal enum class ScreenTablePause {
                     text in setOf("недостаточно фишек", "insufficient chips", "пополнить стек", "rebuy") -> NO_CHIPS
                     text.startsWith("побочный банк") || text.startsWith("дополнительный банк") ||
                         text.startsWith("side pot") -> SIDE_POTS
-                    text in setOf("вскрытие", "showdown", "открыть карты", "скрыть карты при выигрыше",
-                        "автофолд", "auto-fold") -> BETWEEN_HANDS
+                    text in setOf("автофолд", "auto-fold", "время вышло", "time is up") -> MISSED_TURN
+                    text in setOf("вскрытие", "showdown", "открыть карты", "скрыть карты при выигрыше") -> BETWEEN_HANDS
                     else -> null
                 }
-                if (state != null) return state
+                if (state != null) observed.add(state)
             }
-            return null
+            // A connection/modal/stack problem takes precedence over a lower result label.
+            return listOf(RECONNECTING, RESEATING, NO_CHIPS, SITTING_OUT,
+                SIDE_POTS, MISSED_TURN, BETWEEN_HANDS).firstOrNull { it in observed }
         }
     }
 }

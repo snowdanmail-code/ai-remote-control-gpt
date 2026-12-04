@@ -20,10 +20,13 @@ data class OneWinTableExitStatus(val phase: OneWinTableExitPhase,
 /**
  * Opt-in, non-wager short-handed exit. Nothing is inferred from missing OCR.
  * Requires all measured seat labels, positively identified hero and a
- * separately VERIFIED WAITING/FINISHED stage. No device verifier is bundled.
+ * independently verified WAITING/FINISHED stage, or a separate screen-only
+ * confirmation of explicit result controls. Neither path changes wager authority.
  */
 object OnDeviceOneWinTableAutoExit {
     private val gate = OneWinTableExitEvidenceGate()
+    private val screenGate = OneWinScreenExitEvidenceGate()
+    private var screenExit = false
     private val recheck = OneWinExitRecognitionRetryPolicy()
     private var phase = OneWinTableExitPhase.OFF
     private var heroSeat = -1
@@ -96,6 +99,8 @@ object OnDeviceOneWinTableAutoExit {
         confirmedLeaveBox = null
         confirmedYesBox = null
         gate.reset()
+        screenGate.reset()
+        screenExit = false
         lastOccupied = null
         source = ""
         epoch = -1L
@@ -151,6 +156,22 @@ object OnDeviceOneWinTableAutoExit {
         } finally { bitmap.recycle() }
     }
 
+    /** Independent pixel check on the SAME JPEG: result OCR cannot hide an active action strip. */
+    internal fun resultPanelQuiet(frame: FrameInfo): Boolean {
+        val bitmap = BitmapFactory.decodeByteArray(frame.jpeg, 0, frame.jpeg.size) ?: return false
+        try {
+            if (bitmap.width.toDouble() / bitmap.height !in 0.45..0.48) return false
+            val scaled = Bitmap.createScaledBitmap(bitmap, 540, 1170, true)
+            try {
+                val pixels = IntArray(540 * 1170)
+                scaled.getPixels(pixels, 0, 540, 0, 0, 540, 1170)
+                val r = TurnControlsVision.read(VisionRaster(540, 1170, pixels))
+                return r.state in setOf(TurnDisplayState.WAITING, TurnDisplayState.UNKNOWN) &&
+                    r.redCoverage < .18 && r.greenCoverage < .18 && r.goldCoverage < .18
+            } finally { if (scaled !== bitmap) scaled.recycle() }
+        } finally { bitmap.recycle() }
+    }
+
     private fun seats(report: RegionObservationReport,
                       layout: RealFrameCalibration,
                       vacant: Set<Int>): Map<Int, OneWinSeatPresence>? {
@@ -191,7 +212,8 @@ object OnDeviceOneWinTableAutoExit {
     /** Called after exact source/epoch-checked ML Kit OCR publication. */
     @Synchronized fun observeSeats(context: Context, ticket: OcrFrameTicket,
                                    report: RegionObservationReport, nowMs: Long,
-                                   frame: FrameInfo, vacant: Set<Int>) {
+                                   frame: FrameInfo, vacant: Set<Int>,
+                                   hand: String?, screenResultCue: Boolean) {
         if (phase != OneWinTableExitPhase.WATCHING) return
         val layout = OnDeviceRealFrameRegions.activeProfile() ?: return
         val origin = FrameStore.windowOrigin ?: return
@@ -210,11 +232,21 @@ object OnDeviceOneWinTableAutoExit {
                 heroSeat, it, layout.zones.count { zone -> zone.role == RealFieldRole.SEAT_ACTION })
         }
         lastOccupied = observation?.occupied
-        val ready = gate.inspect(observation, OnDeviceHandState.snapshot(nowMs), nowMs,
-            OperatorStopStore.isStopped(context) || CaptureObservationMode.isSpectator(),
-            OnDeviceLiveActionControl.guard.hasUnconfirmedAction() ||
-                LocalPlayerCheckPilot.isActive() ||
-                OnDeviceAutonomousRuntime.status().state == AutoLoopState.WAITING_FOR_RESULT)
+        val stopped = OperatorStopStore.isStopped(context) || CaptureObservationMode.isSpectator() ||
+            !LiveGamePermissionGate.permitted() || !FrameStore.isCapturing
+        val pendingAction = OnDeviceLiveActionControl.guard.hasUnconfirmedAction() ||
+            LocalPlayerCheckPilot.isActive() ||
+            OnDeviceAutonomousRuntime.status().state in setOf(AutoLoopState.WAITING_FOR_RESULT,
+                AutoLoopState.BLOCKED_UNCERTAIN, AutoLoopState.BLOCKED_CONTEXT)
+        val stage = OnDeviceHandState.snapshot(nowMs)
+        val verifiedReady = gate.inspect(observation, stage, nowMs, stopped, pendingAction)
+        val screenReady = screenGate.inspect(observation, hand,
+            screenResultCue && (!stage.trustworthyNow ||
+                stage.stage in setOf(HandStage.WAITING, HandStage.FINISHED)),
+            nowMs, stopped || !OnDeviceAutonomousRuntime.screenModeActive() ||
+                !OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(origin), pendingAction)
+        screenExit = !verifiedReady && screenReady
+        val ready = verifiedReady || screenReady
         if (!ready) {
             state = OneWinTableExitStatus(phase,
                 if (observation == null) "Неполная разметка мест; выход запрещён"
@@ -283,7 +315,13 @@ object OnDeviceOneWinTableAutoExit {
         return when (t.action) {
             OneWinTableExitTap.OPEN_MENU ->
                 phase == OneWinTableExitPhase.OPEN_PENDING &&
-                    OnDeviceHandState.snapshot(nowMs).let {
+                    if (screenExit) {
+                        val frame = FrameStore.latest
+                        val newest = FrameStore.lastTurnVisual
+                        frame != null && newest?.reading?.state !in setOf(
+                            TurnDisplayState.READY, TurnDisplayState.PREACTION, TurnDisplayState.BET_SIZING) &&
+                            screenGate.permitsCurrent(t.sourcePackage, t.epoch, t.window, frame.seq, nowMs)
+                    } else OnDeviceHandState.snapshot(nowMs).let {
                         it.trustworthyNow &&
                             it.stage in setOf(HandStage.WAITING, HandStage.FINISHED)
                     }

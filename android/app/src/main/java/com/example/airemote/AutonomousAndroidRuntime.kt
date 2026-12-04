@@ -51,6 +51,7 @@ object OnDeviceAutonomousRuntime {
     private val screenSource = ScreenPokerTurnSource()
     @Volatile private var screenArmed = false
     private var screenPause: ScreenTablePause? = null
+    private var screenRecoveryFrame: OcrFrameTicket? = null
 
     internal fun screenModeActive(): Boolean = screenArmed
     @Volatile private var pendingTurnObservation: AutonomousObservation? = null
@@ -162,6 +163,7 @@ object OnDeviceAutonomousRuntime {
         latestTurnCycle = turnTimeline.snapshot(SystemClock.elapsedRealtime())
         screenSource.reset()
         screenPause = null
+        screenRecoveryFrame = null
         screenArmed = screen
         controller = loop
         if (stopGeneration.get() != generationAtStart ||
@@ -347,12 +349,21 @@ object OnDeviceAutonomousRuntime {
                 OnDeviceVerifiedDispatchAdmission.clear()
             }
             screenPause = pause
+            screenRecoveryFrame = null
             if (loop.status().state !in setOf(AutoLoopState.WAITING_FOR_RESULT,
                     AutoLoopState.BLOCKED_UNCERTAIN, AutoLoopState.BLOCKED_CONTEXT))
                 lastStatus = AutonomousLoopResult(AutoLoopState.WAITING_FOR_PROOF, "Пауза стола: ${pause.name}")
             return
         }
         if (screenPause != null) {
+            // Recovery must be a pair of fresh observations, not one missing OCR label.
+            val prior = screenRecoveryFrame
+            screenRecoveryFrame = ticket
+            if (prior == null || prior.captureEpoch != ticket.captureEpoch ||
+                prior.windowGeneration != ticket.windowGeneration || prior.sourcePackage != ticket.sourcePackage ||
+                ticket.frameSequence <= prior.frameSequence ||
+                ticket.capturedAtMs - prior.capturedAtMs !in 100L..2_800L) return
+            screenRecoveryFrame = null
             screenPause = null
             screenSource.pause()
         }
@@ -436,6 +447,7 @@ object OnDeviceAutonomousRuntime {
         controller = null
         screenArmed = false
         screenPause = null
+        screenRecoveryFrame = null
         pendingTurnObservation = null
         OnDeviceVerifiedGptTurnRequests.reset()
         modelProposals.clear()
