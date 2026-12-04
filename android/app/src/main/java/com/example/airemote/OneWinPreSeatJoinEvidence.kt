@@ -183,8 +183,13 @@ object OneWinBuyInDialogParser {
     private fun parseAmountBand(lines: List<PositionedOcrLine>, lower: Int, upper: Int,
                                 keyword: Regex): Long? {
         val row = lines.filter { it.box.centerY() in lower..upper }
-        if (row.none { keyword.containsMatchIn(norm(it.text)) }) return null
-        return row.mapNotNull { amountAfter(it.text, keyword) }.singleOrNull()
+            .sortedBy { it.box.left }
+        val joined = row.joinToString(" ") { it.text }
+        if (!keyword.containsMatchIn(norm(joined))) return null
+        // OCR can split the label and amount or return both a grouped line
+        // and its parts. Agreeing numbers are not conflicting amounts.
+        return (row.mapNotNull { amountAfter(it.text, keyword) } +
+            listOfNotNull(amountAfter(joined, keyword))).distinct().singleOrNull()
     }
     fun read(lines: List<PositionedOcrLine>): OneWinBuyInDialogReading {
         val valid = lines.filter { it.box.valid() && it.text.isNotBlank() }
@@ -194,7 +199,8 @@ object OneWinBuyInDialogParser {
                     .containsMatchIn(norm(it.text))
         }
         if (!hasHeader) return OneWinBuyInDialogReading(OneWinBuyInReadingStatus.NOT_DIALOG)
-        val variant = valid.filter { it.box.centerY() in 105..178 }
+        val variant = valid.filter { it.box.centerY() in 105..178 &&
+            norm(it.text) != "stop" }.sortedBy { it.box.left }
             .joinToString(" ") { it.text }
         val tag = variantLabel.find(variant)
         val pair = tag?.let { VirtualChipDisplayParser.parsePair(variant.substring(it.range.last + 1)) }
@@ -216,12 +222,16 @@ object OneWinBuyInDialogParser {
         val minimum = labeledValue(minLabel, 30..340)
         val minBox = minLabels.singleOrNull()?.box
         val maximum = labeledValue(maxLabel, 680..980)
+        val amountLabel = Regex("""^(?:amount|сумма)\s*[:=]?\s*""")
         val input = buttons.filter { it.box.centerX() in 350..675 &&
             !norm(it.text).contains("мин") && !norm(it.text).contains("макс") }
-            .mapNotNull { VirtualChipDisplayParser.parseHundredths(it.text) }.singleOrNull()
+            .mapNotNull { amountAfter(it.text, amountLabel) }.distinct().singleOrNull()
+        // In rus+eng OCR, the actual visible "Ок" may have a Latin K
+        // or a Cyrillic K and O. Normalize only inside the confirmation area.
         val ok = valid.filter { it.box.centerY() in 916..991 &&
             it.box.centerX() in 350..680 &&
-            norm(it.text) in setOf("ok","ок") }.singleOrNull()?.box
+            norm(it.text).replace('о','o').replace('к','k').replace(" ","") == "ok"
+        }.singleOrNull()?.box
         val rebuy = valid.any { it.box.centerY() in 388..525 &&
             (norm(it.text).contains("авто ребай") ||
              norm(it.text).contains("авто бай-ин")) }
@@ -232,12 +242,27 @@ object OneWinBuyInDialogParser {
             input != null && ok != null && minimum > 0L &&
             maximum >= minimum && input in minimum..maximum &&
             debit == input && balance >= debit
+        val missing = mutableListOf<String>()
+        if (pair == null || small == null || big == null || small <= 0L || big <= small)
+            missing.add("блайнды")
+        if (balance == null) missing.add("баланс")
+        if (debit == null) missing.add("списание")
+        if (minimum == null) missing.add("Мин")
+        if (maximum == null) missing.add("Макс")
+        if (input == null) missing.add("Amount")
+        if (ok == null) missing.add("Ок")
+        if (debit != null && input != null && debit != input) missing.add("списание не равно Amount")
+        if (minimum != null && maximum != null && (minimum <= 0L || maximum < minimum))
+            missing.add("границы суммы")
+        if (minimum != null && maximum != null && input != null && input !in minimum..maximum)
+            missing.add("Amount вне диапазона")
+        if (balance != null && debit != null && balance < debit) missing.add("недостаточно средств")
         return OneWinBuyInDialogReading(
             if (good) OneWinBuyInReadingStatus.VERIFIED
                 else OneWinBuyInReadingStatus.INCOMPLETE,
             small, big, balance, debit, minimum, maximum, input, ok, rebuy,
             if (good) "Суммы и элементы окна согласованы; бай-ин ещё не подтверждён"
-                else "Требуется повторная проверка текста и сумм бай-ина",
+                else "Бай-ин: " + missing.joinToString(", ").ifBlank { "несогласованные поля" },
             minBox)
     }
 }

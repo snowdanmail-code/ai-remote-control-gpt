@@ -45,6 +45,45 @@ class OneWinPreSeatJoinEvidenceTest {
         line("Ок", 465, 945, 72)
     )
 
+    @Test fun splitRussianEnglishScreenAtEightyHundredthsIsRecognized() {
+        // Coordinates and numeric values from the reported portrait screen.
+        // Test synthetic positioned text, not a live financial transaction.
+        val lines = listOf(
+            line("Бай-Ин", 44, 64, 140),
+            line("STOP", 850, 108, 100),
+            line("Тип игры:", 114, 132, 170),
+            line("Холдем NL 0.01 $/0.02", 505, 132, 350),
+            line("Доступно", 114, 183, 155),
+            line("средств:", 276, 183, 160),
+            line("59.86 $", 505, 183, 120),
+            line("С вашего счета", 115, 230, 255),
+            line("будет списано:", 380, 230, 206),
+            line("0.80 $", 610, 230, 120),
+            line("Мин 0.80 $", 80, 305, 170),
+            line("Amount 0.80 $", 360, 305, 244),
+            line("Макс 2 $", 760, 305, 155),
+            line("Авто бай-ин и авто ребай", 300, 450, 415),
+            line("Оk", 475, 946, 50)
+        )
+        val reading = OneWinBuyInDialogParser.read(lines)
+        assertEquals(reading.reason, OneWinBuyInReadingStatus.VERIFIED, reading.status)
+        assertEquals(80L, reading.minimumCents)
+        assertEquals(80L, reading.inputCents)
+        assertEquals(80L, reading.debitCents)
+        assertEquals(2L, reading.bigBlindCents)
+        val gate = OneWinBuyInAgreement()
+        val first = OcrFrameTicket(1L, 1L, 1000L, "example.virtual.lobby", 1L)
+        assertNull(gate.observe(first, reading))
+        val second = gate.observe(first.copy(frameSequence = 2L, capturedAtMs = 2400L), reading)
+        assertEquals(OneWinMinBuyInStep.PRESS_OK,
+            OneWinMinimumBuyInPolicy.evaluate(second, OneWinCashTableLimits(2L,80L), false).step)
+        val mismatch = OneWinBuyInDialogParser.read(lines.map {
+            if (it.text == "Amount 0.80 $") it.copy(text = "Amount 0.90 $") else it
+        })
+        assertEquals(OneWinBuyInReadingStatus.INCOMPLETE, mismatch.status)
+        assertTrue(mismatch.reason.contains("списание не равно Amount"))
+    }
+
     @Test fun decorativeSymbolsDoNotChangeBuyInAmounts() {
         val original = OneWinBuyInDialogParser.read(buyInLines())
         for (glyph in listOf("", "€", "₽", "₴")) {

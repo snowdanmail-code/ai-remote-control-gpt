@@ -633,7 +633,7 @@ object OnDeviceOneWinPreSeatScanner {
                     lastVerifiedBuyIn = null
                     status = status.copy(
                         phase = OneWinPreSeatPhase.BUYIN_RECHECK,
-                        description = "Окно бай-ина не полностью распознано, ждём новый кадр",
+                        description = reading.reason + "; повторно читаем окно",
                         buyIn = reading, withinConfiguredLimits = false)
                     return@inspectStructured
                 }
@@ -675,7 +675,8 @@ object OnDeviceOneWinPreSeatScanner {
                     OneWinPreSeatDiagnostic(OneWinPreSeatPhase.BUYIN_VERIFIED,
                         if (agreed.withinLimits(limits))
                             "Бай-ин распознан и укладывается в сохранённые лимиты. " +
-                                "Ожидается подтверждение бай-ина оператором"
+                                if (autoConfirmMinimum) "Проверяем автоматическое подтверждение"
+                                else "Ожидается подтверждение бай-ина оператором"
                         else "Бай-ин распознан, но не подтверждён лимитами. ОК запрещён",
                         knownVacancies, agreed, agreed.withinLimits(limits),
                         previous.selectedSlot, previous.gesture)
@@ -708,7 +709,7 @@ object OnDeviceOneWinPreSeatScanner {
                             } else {
                                 autoConfirmMinimum = false
                                 status = status.copy(description =
-                                    "Минимум проверен; ожидаем ручного подтверждения бай-ина.")
+                                    "Минимум проверен; разрешение виртуальной сессии не связано с текущим захватом.")
                             }
                         }
                         OneWinMinBuyInStep.PRESS_MIN ->
