@@ -132,6 +132,21 @@ data class OneWinBuyInDialogReading(
     val reason: String = "",
     val minButtonBox: NormalizedTextBox? = null
 ) {
+    /**
+     * A partially visible dialog during closing can preserve the last read
+     * for seating observation only. A newly readable disagreement invalidates it.
+     */
+    fun compatibleWithVerifiedAmounts(verified: OneWinBuyInDialogReading): Boolean =
+        status == OneWinBuyInReadingStatus.INCOMPLETE &&
+            verified.status == OneWinBuyInReadingStatus.VERIFIED &&
+            (smallBlindCents == null || smallBlindCents == verified.smallBlindCents) &&
+            (bigBlindCents == null || bigBlindCents == verified.bigBlindCents) &&
+            (minimumCents == null || minimumCents == verified.minimumCents) &&
+            (maximumCents == null || maximumCents == verified.maximumCents) &&
+            (availableCents == null || availableCents == verified.availableCents) &&
+            (inputCents == null || inputCents == verified.inputCents) &&
+            (debitCents == null || debitCents == verified.debitCents)
+
     /** Pure validation; this property NEVER approves transfer of funds. */
     fun withinLimits(limits: OneWinCashTableLimits?): Boolean =
         status == OneWinBuyInReadingStatus.VERIFIED && limits?.valid() == true &&

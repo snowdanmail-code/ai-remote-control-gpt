@@ -50,6 +50,8 @@ object OnDeviceOneWinPreSeatScanner {
     private var requestCounter = 0L
     private var pendingSeatTap: OneWinVacantSeatTapTicket? = null
     private var lastSeatTapObservationAtMs = 0L
+    private var seatTapCompletedAtMs: Long? = null
+    private var lastBuyInDialogFrameAtMs: Long? = null
     private var buyInNoTextFrames = 0
     private var buyInVerifiedOnce = false
     private var lastVerifiedBuyIn: OneWinBuyInDialogReading? = null
@@ -93,6 +95,8 @@ object OnDeviceOneWinPreSeatScanner {
         seatTapAttempted = false
         pendingSeatTap = null
         lastSeatTapObservationAtMs = 0L
+        seatTapCompletedAtMs = null
+        lastBuyInDialogFrameAtMs = null
         buyInNoTextFrames = 0
         buyInVerifiedOnce = false
         lastVerifiedBuyIn = null
@@ -135,17 +139,14 @@ object OnDeviceOneWinPreSeatScanner {
             stop("Захват/разрешение изменены; посадка сброшена")
             return
         }
-        if (status.phase in setOf(OneWinPreSeatPhase.MIN_TAP_PENDING,
-                OneWinPreSeatPhase.OK_TAP_PENDING) &&
-            pendingBuyInTap != null && nowMs >= lastBuyInTouchMs &&
+        if (pendingBuyInTap != null && nowMs >= lastBuyInTouchMs &&
             nowMs - lastBuyInTouchMs > 12_000L) {
             pendingBuyInTap = null
             status = status.copy(phase = OneWinPreSeatPhase.BLOCKED,
                 description = "Не получено подтверждение жеста бай-ина от Android; " +
                     "касание больше не повторяем")
         }
-        if (status.phase == OneWinPreSeatPhase.SEAT_TAP_PENDING &&
-            pendingSeatTap != null &&
+        if (pendingSeatTap != null &&
             nowMs >= lastSeatTapObservationAtMs &&
             nowMs - lastSeatTapObservationAtMs > 12_000L) {
             pendingSeatTap = null
@@ -153,6 +154,13 @@ object OnDeviceOneWinPreSeatScanner {
                 description = "Android не подтвердил касание за 12 секунд; " +
                     "повторного нажатия не выполняем",
                 gesture = OneWinSeatEntryGestureOutcome.REJECTED_BY_ANDROID)
+        }
+        val seatCompleted = seatTapCompletedAtMs
+        if (status.phase == OneWinPreSeatPhase.WAITING_BUYIN_AFTER_TAP &&
+            seatCompleted != null && nowMs - seatCompleted >= 25_000L) {
+            status = status.copy(phase = OneWinPreSeatPhase.BLOCKED,
+                description = "После касания места окно «Бай-Ин» не появилось за 25 секунд. " +
+                    "Касание не повторено.")
         }
     }
 
@@ -331,16 +339,11 @@ object OnDeviceOneWinPreSeatScanner {
                 if (pendingSeatTap != ticket) return@synchronized
                 pendingSeatTap = null
                 if (submitted) {
-                    // OCR may see the modal before Android delivers the
-                    // gesture-completion callback. NEVER regress an already
-                    // confirmed buy-in or seated state back to WAITING.
-                    if (status.phase == OneWinPreSeatPhase.SEAT_TAP_PENDING)
-                        status = status.copy(
-                            phase = OneWinPreSeatPhase.WAITING_BUYIN_AFTER_TAP,
-                            description = "Касание свободного места выполнено; " +
-                                "ищем «Бай-Ин» на новых кадрах",
-                            gesture = OneWinSeatEntryGestureOutcome.ACCEPTED_BY_ANDROID)
-                    else status = status.copy(
+                    seatTapCompletedAtMs = SystemClock.elapsedRealtime()
+                    status = status.copy(
+                        phase = OneWinPreSeatPhase.WAITING_BUYIN_AFTER_TAP,
+                        description = "Касание свободного места выполнено; " +
+                            "ищем «Бай-Ин» на новых кадрах",
                         gesture = OneWinSeatEntryGestureOutcome.ACCEPTED_BY_ANDROID)
                 } else status = status.copy(
                     phase = OneWinPreSeatPhase.BLOCKED,
@@ -480,8 +483,14 @@ object OnDeviceOneWinPreSeatScanner {
                     knownVacancies = emptyList()
                     arrowAgreement.reset()
                     buyInAgreement.reset()
-                    status = OneWinPreSeatDiagnostic(OneWinPreSeatPhase.SEARCHING,
+                    postBuyInHero.reset()
+                    status = status.copy(description =
                         "Окно / захват не подтверждены; требуется новый кадр")
+                    return@inspectStructured
+                }
+                val seatCompleted = seatTapCompletedAtMs
+                if (pendingSeatTap != null ||
+                    (seatCompleted != null && ticket.capturedAtMs <= seatCompleted)) {
                     return@inspectStructured
                 }
                 val lines = outcome.getOrNull()?.lines
@@ -520,7 +529,8 @@ object OnDeviceOneWinPreSeatScanner {
                         val seated = postBuyInHero.observe(evidence, now,
                             buyInPreviouslyVerified = true,
                             dialogStillVisible = false,
-                            afterBuyInCompletedAtMs = okTapCompletedAtMs)
+                            afterBuyInCompletedAtMs = listOfNotNull(
+                                okTapCompletedAtMs, lastBuyInDialogFrameAtMs).maxOrNull())
                         if (seated) confirmedSeatedWindow = ticket.windowGeneration
                         status = status.copy(
                             phase = if (seated) OneWinPreSeatPhase.SEATED
@@ -544,6 +554,7 @@ object OnDeviceOneWinPreSeatScanner {
                     }
                     return@inspectStructured
                 }
+                lastBuyInDialogFrameAtMs = ticket.capturedAtMs
                 if (reading.status == OneWinBuyInReadingStatus.INCOMPLETE) {
                     buyInAgreement.reset()
                     postBuyInHero.reset()
@@ -554,6 +565,13 @@ object OnDeviceOneWinPreSeatScanner {
                         status = status.copy(description =
                             "После «ОК» окно распознаётся частично; " +
                                 "ожидаем подтверждение посадки")
+                        return@inspectStructured
+                    }
+                    val verified = lastVerifiedBuyIn
+                    if (!autoConfirmMinimum && buyInVerifiedOnce && verified != null &&
+                        reading.compatibleWithVerifiedAmounts(verified)) {
+                        status = status.copy(description =
+                            "Окно бай-ина распознано частично. Проверяем закрытие окна и свежие карты.")
                         return@inspectStructured
                     }
                     buyInVerifiedOnce = false
@@ -632,8 +650,8 @@ object OnDeviceOneWinPreSeatScanner {
                             // dialog and require fresh bottom cards to prove seating.
                             autoConfirmMinimum = false
                             status = status.copy(description =
-                                "Минимум проверен. Автоматическое подтверждение недоступно. " +
-                                    "Если вход подтвердит оператор, дождёмся двух свежих кадров своих карт.")
+                                "Минимум проверен. 1win не подтвердил режим условных фишек. " +
+                                    "Приложение ждёт ручного подтверждения бай-ина и свежих карт.")
                         }
                         OneWinMinBuyInStep.PRESS_MIN ->
                             dispatchMinimumBuyInDecision(context, now, ticket,

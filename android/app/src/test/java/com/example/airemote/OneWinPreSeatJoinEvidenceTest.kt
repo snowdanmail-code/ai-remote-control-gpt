@@ -139,6 +139,19 @@ class OneWinPreSeatJoinEvidenceTest {
             frameSequence = 13L, capturedAtMs = 4500L), changed))
     }
 
+    @Test fun partiallyClosedBuyInPreservesProofOnlyWithoutAnAmountChange() {
+        val verified = OneWinBuyInDialogParser.read(buyInLines())
+        val partial = verified.copy(status = OneWinBuyInReadingStatus.INCOMPLETE,
+            availableCents = null, okBox = null)
+
+        assertTrue(partial.compatibleWithVerifiedAmounts(verified))
+        assertFalse(partial.copy(inputCents = 999L).compatibleWithVerifiedAmounts(verified))
+        assertFalse(partial.copy(debitCents = 999L).compatibleWithVerifiedAmounts(verified))
+        assertFalse(partial.copy(bigBlindCents = 999L).compatibleWithVerifiedAmounts(verified))
+        assertFalse(partial.copy(status = OneWinBuyInReadingStatus.NOT_DIALOG)
+            .compatibleWithVerifiedAmounts(verified))
+    }
+
     @Test fun secondIndependentOcrFrameMustAgreeOnTheSameBuyIn() {
         val gate = OneWinBuyInAgreement()
         val r = OneWinBuyInDialogParser.read(buyInLines())

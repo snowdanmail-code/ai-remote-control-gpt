@@ -322,9 +322,18 @@ object OnDeviceAutonomousRuntime {
             origin.observedPackage != ticket.sourcePackage ||
             origin.windowGeneration != ticket.windowGeneration ||
             origin.captureEpoch != ticket.captureEpoch) return
-        if (controller == null && OnDeviceCashLobbySelection.canContinueScreenAuto() &&
-            OnDeviceRealFrameRegions.configured() &&
-            ChatGptCloudBridge.planUsageAuthorized(context) && startIfAuthorized(context)) {
+        if (controller == null && OnDeviceCashLobbySelection.canContinueScreenAuto()) {
+            val blocker = when {
+                !OnDeviceRealFrameRegions.configured() -> "нет калибровки игрового экрана"
+                !ChatGptCloudBridge.planUsageAuthorized(context) -> "ChatGPT не авторизован"
+                !startIfAuthorized(context) -> "условия запуска автоигры не выполнены"
+                else -> null
+            }
+            if (blocker != null) {
+                lastStatus = AutonomousLoopResult(AutoLoopState.WAITING_FOR_PROOF,
+                    "Посадка подтверждена; $blocker")
+                return
+            }
             OnDeviceCashLobbySelection.markScreenAutoStarted()
         }
         if (!screenArmed) return
