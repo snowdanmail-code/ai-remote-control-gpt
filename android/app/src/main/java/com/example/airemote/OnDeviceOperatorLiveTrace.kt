@@ -105,6 +105,7 @@ object OnDeviceOperatorLiveTrace {
         val auto = OnDeviceAutonomousRuntime.status()
         val cycle = OnDeviceAuthorizedPlayerCycle.status()
         val gpt = OnDeviceVerifiedGptTurnRequests.status()
+        val opponents = OnDeviceVerifiedGptTurnRequests.opponentStatus()
         // Only enum phases are read from screen navigation / profile workflows.
         // Table titles, popup text and player nicknames never enter the timeline.
         val lobbyStatus = OnDeviceCashLobbySelection.status()
@@ -131,6 +132,7 @@ object OnDeviceOperatorLiveTrace {
         changed("Посадка", "$seatingPhase · ${seating.description}", now)
         changed("Профили соперников", profilePhase, now)
         changed("Изучение соперников", studyPhase, now)
+        changed("Наблюдения перед ходом", opponents, now)
         val overview = "STOP: ${if (stop) "ДА" else "нет"} · " +
             "Кадры: ${FrameStore.receivedImages} · " +
             "Захват: ${if (capture) "да" else "нет"}\n" +
@@ -138,7 +140,8 @@ object OnDeviceOperatorLiveTrace {
             "${short(gpt, 135)}\n" +
             "Ход: ${short(cycle.stage.name + ": " + cycle.description, 135)}\n" +
             "Стол: ${lobbyPhase} · Место: ${seatingPhase} · " +
-            "Профили: ${profilePhase} · Изучение: ${studyPhase}"
+            "Профили: ${profilePhase} · Изучение: ${studyPhase}\n" +
+            "Соперники: $opponents"
         val recent = timeline.toList().takeLast(limit.coerceIn(1, MAX_ENTRIES)).asReversed()
         val compact = "Стол: ${short(lobbyPhase, 18)} · Место: ${short(seatingPhase, 22)}\n" +
             "ИИ: ${short(autoLine, 65)}\n" +

@@ -58,7 +58,16 @@ class MainActivity : Activity() {
                 preview.setImageDrawable(null)
             if (::operatorLiveText.isInitialized && operatorLiveText.isShown) {
                 val live = OnDeviceOperatorLiveTrace.snapshot(this@MainActivity, 8)
-                if (operatorOverview.text != live.overview) operatorOverview.text = live.overview
+                val currentCards = FrameStore.cardConsensus.current(SystemClock.elapsedRealtime())
+                    ?.takeIf { FrameStore.isCapturing && it.captureEpoch == FrameStore.captureEpoch &&
+                        !CaptureObservationMode.isSpectator() &&
+                        !OperatorStopStore.isStopped(this@MainActivity) }
+                val cardsLine = if (currentCards == null) "Карты: ждём подтверждения"
+                    else "Карты: " + currentCards.hole.joinToString(" ", transform = VisibleCardOverlayText::readable) +
+                        " · Стол: " + (currentCards.community.takeIf { it.isNotEmpty() }
+                            ?.joinToString(" ", transform = VisibleCardOverlayText::readable) ?: "—")
+                val overview = live.overview + "\n" + cardsLine
+                if (operatorOverview.text != overview) operatorOverview.text = overview
                 val message = live.recent.joinToString("\n\n")
                     .ifBlank { "События ещё не записаны." }
                 if (operatorLiveText.text.toString() != message)

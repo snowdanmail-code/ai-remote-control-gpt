@@ -39,6 +39,8 @@ internal class ScreenOpponentHistory {
         var candidate: String? = null
         var lastBadge: Badge? = null
         var identityReady = false
+        var lastConfirmedHand: String? = null
+        var lastConfirmedAtMs = -1L
         var priorPrice: Price? = null
         var agreedPrice: Price? = null
         var badgePrice: Price? = null
@@ -87,11 +89,18 @@ internal class ScreenOpponentHistory {
         val ambiguousNames = normalized.values.groupingBy { it }.eachCount()
         for (index in seats.keys.toSet() + normalized.keys) {
             val seat = seats.getOrPut(index) { Seat() }
-            val label = normalized[index]?.takeIf { ambiguousNames[it] == 1 }
+            val parsed = normalized[index]
+            val label = parsed?.takeIf { ambiguousNames[it] == 1 }
             val repeated = label != null && seat.candidate == label
+            val identityWasReady = seat.identityReady
             seat.candidate = label
             seat.identityReady = repeated
             if (!repeated) {
+                // An action badge can cover the label on the decision frame.
+                // Keep recent statistics in the same hand but attribute no new events.
+                seat.identityReady = parsed == null && identityWasReady &&
+                    hand != null && seat.lastConfirmedHand == hand &&
+                    ticket.capturedAtMs - seat.lastConfirmedAtMs in 0L..1_800L
                 seat.lastBadge = null
                 seat.priorPrice = null
                 seat.agreedPrice = null
@@ -106,6 +115,8 @@ internal class ScreenOpponentHistory {
                 seat.badgePrice = null
                 seat.name = label
             }
+            seat.lastConfirmedHand = hand
+            seat.lastConfirmedAtMs = ticket.capturedAtMs
             val action = badges[index]
             val badge = if (hand != null && boardCount != null &&
                 boardCount in listOf(0, 3, 4, 5) && action != null)

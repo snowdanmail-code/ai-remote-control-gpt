@@ -47,6 +47,19 @@ object ScreenOpponentHistoryScenarios {
         val priced = contextHistory.summaries(key, 6).single()
         check(priced.facedBet == 1 && priced.foldedFacingBet == 1 && priced.calledFacingBet == 0)
         check(priced.streetSamples == listOf(0, 1, 0, 0))
+        fun missingNameFrame(hand: String, name: String?, time: Long, sequence: Long,
+                             action: SeatCueAction?) {
+            contextHistory.observe(OcrFrameTicket(3, sequence, time, key.expectedPackage, 7),
+                hand, 3, 4, name?.let { mapOf(1 to it) }.orEmpty(),
+                action?.let { mapOf(1 to it) }.orEmpty())
+        }
+        // The name is hidden by a new badge on the decision frame.
+        missingNameFrame("hand-price", null, 4_200, 7, SeatCueAction.CALL)
+        missingNameFrame("hand-price", null, 4_800, 8, SeatCueAction.CALL)
+        check(contextHistory.summaries(key, 8).single().calls == 0)
+        missingNameFrame("next-hand", null, 5_400, 9, null)
+        check(contextHistory.summaries(key, 9).isEmpty())
+
         println("ScreenOpponentHistoryScenarios passed")
     }
 }

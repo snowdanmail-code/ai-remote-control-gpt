@@ -16,13 +16,16 @@ object OnDeviceVerifiedGptTurnRequests {
 
     private var requested: TurnKey? = null
     @Volatile private var lastReason = "GPT: ожидание подтверждённого хода"
+    @Volatile private var opponentStatus = "накапливаем наблюдения"
 
     @Synchronized fun reset() {
         requested = null
         lastReason = "GPT: сеанс остановлен"
+        opponentStatus = "накапливаем наблюдения"
     }
 
     fun status(): String = lastReason
+    fun opponentStatus(): String = opponentStatus
 
     @Synchronized fun schedule(
         context: Context,
@@ -65,8 +68,16 @@ object OnDeviceVerifiedGptTurnRequests {
                 T046TableSession(observation.foregroundPackage, observation.view.captureEpoch,
                     observation.windowGeneration), observation.view.frameSequence)
             else emptyList()
+        opponentStatus = if (!observation.screenDerived) {
+            "подтверждённых профилей: ${profiles.size}"
+        } else if (screenProfiles.isEmpty()) {
+            "накапливаем наблюдения"
+        } else {
+            val classified = screenProfiles.count { it.style != ScreenOpponentStyle.UNKNOWN }
+            "наблюдаемых мест: ${screenProfiles.size}, с оценкой стиля: $classified"
+        }
         requested = key
-        lastReason = "GPT: анализ подтверждённого хода и соперников"
+        lastReason = "GPT: анализ подтверждённого хода"
         val started = ChatGptCloudBridge.askVerifiedTurnDecision(
             context.applicationContext, observation, cards, profiles,
             sessionStats, handSeats, verifiedActorSeatRefs,

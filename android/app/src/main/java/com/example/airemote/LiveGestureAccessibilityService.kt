@@ -30,9 +30,6 @@ class LiveGestureAccessibilityService : AccessibilityService() {
     private var manager: WindowManager? = null
     private var stopOverlay: TextView? = null
     private var params: WindowManager.LayoutParams? = null
-    // Purely informational, transparent labels above the user's cards.
-    // It cannot intercept touches or grant control privileges.
-    private val cardOverlay by lazy { VisibleCardOverlayController(this) }
     private val diagnosticOverlay by lazy { OperatorLiveOverlayController(this) }
     // Root identity is sampled periodically, not inferred from AccessibilityEvent.packageName.
     private val rootSampler = object : Runnable {
@@ -59,19 +56,6 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 foreground.packageName != packageName &&
                 foreground.packageName == FrameStore.windowOrigin?.observedPackage &&
                 FrameStore.windowOrigin?.safeForLocalDiagnostics == true
-            val signal = if (screenTrusted) FrameStore.lastCards else null
-            val visible = if (signal != null) VisibleCardOverlayText.project(
-                signal.reading, FrameStore.confirmedCards,
-                signal.captureEpoch, signal.frameSequence, signal.capturedAtMs,
-                now, FrameStore.isCapturing,
-                OperatorStopStore.isStopped(applicationContext), FrameStore.captureEpoch,
-                bottomRankHint = FrameStore.lastBottomRankHint,
-                currentPreflopHint = FrameStore.lastPreflopRankHint)
-                else null
-            if (visible != null) {
-                val dm = resources.displayMetrics
-                cardOverlay.show(visible, dm.widthPixels, dm.heightPixels)
-            } else cardOverlay.hide()
             // Opt-in visual feedback; no touch interception or game authority.
             if (screenTrusted && OnDeviceOperatorLiveTrace.overlayEnabled(applicationContext)) {
                 val dm = resources.displayMetrics
@@ -318,7 +302,6 @@ class LiveGestureAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        cardOverlay.hide()
         diagnosticOverlay.hide()
         main.removeCallbacks(rootSampler)
         OnDevicePlayerNativeControls.clear()
@@ -1238,7 +1221,6 @@ class LiveGestureAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        cardOverlay.dispose()
         diagnosticOverlay.dispose()
         main.removeCallbacks(rootSampler)
         OnDevicePlayerNativeControls.clear()
