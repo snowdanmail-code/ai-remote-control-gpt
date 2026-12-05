@@ -136,12 +136,12 @@ class Code104LabDeviceTest {
             captureScreen("journal")
             assertTrue(buttonLabels(activity).count { it == "Экспорт отчёта (JSON)" } == 1)
             val oldOverlay = OnDeviceOperatorLiveTrace.overlayEnabled(context)
-            val overlayLabel = if (oldOverlay) "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
-                else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
+            val overlayLabel = if (oldOverlay) "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ФАКТОВ"
+                else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ФАКТОВ"
             navigate(activity, overlayLabel)
             assertTrue("Journal preference must change", OnDeviceOperatorLiveTrace.overlayEnabled(context) != oldOverlay)
-            val newLabel = if (oldOverlay) "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
-                else "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
+            val newLabel = if (oldOverlay) "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ФАКТОВ"
+                else "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ФАКТОВ"
             navigate(activity, newLabel)
             assertTrue("Journal preference must restore", OnDeviceOperatorLiveTrace.overlayEnabled(context) == oldOverlay)
             navigate(activity, "Главная")
