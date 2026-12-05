@@ -99,7 +99,7 @@ object T043GptDecisionContract {
             if (encodedProfiles.isNotEmpty()) data.put("p", JSONArray(encodedProfiles))
             if (observedSeatActions.isNotEmpty()) data.put("b", JSONArray(observedSeatActions.toSortedMap()
                 .map { (seat, action) -> listOf(seat, action.name) }))
-            val request = "NLHE virtual chips. c=2 hole then board; a=legal; m=pot,call,selected,min,max; " +
+            val request = "NLHE chip units. c=2 hole then board; a=legal; m=pot,call,selected,min,max; " +
                 "t=ms; q=category,kickers,pot odds,equity,source; s=hero,button; w=committed,display basis; b=badges. " +
                 (if (encodedProfiles.isEmpty()) "" else
                     "p=seat,hands,raise,bet,call,check,fold,all-in,preflop raise,faced bet,fold/call/raise facing bet,style,street samples (P/F/T/R). " +
@@ -264,7 +264,7 @@ object T043GptDecisionContract {
         // from evidence-backed exploitation. Research is NOT model training.
         // The replacement is shorter than the old prefix, keeping 1600-char
         // prompt budget and the existing response/gesture safety contract.
-        val directive = "NLHE virtual chips: reason by street, position, ranges, verified math and odds. " +
+        val directive = "NLHE chip units: reason by street, position, ranges, verified math and odds. " +
             "Compare baseline and value/bluff lines; exploit only supported leaks with enough samples. " +
             "Unknown facts stay UNKNOWN; OCR provisional. " +
             "Return ONLY JSON {schema,action,amount_chips}, schema=$SCHEMA, " +
