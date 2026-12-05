@@ -871,6 +871,7 @@ object ChatGptCloudBridge {
         }
         return requestModelText(context, prompt, stillNeeded = stillNeeded, reuseTurnModel = true,
             timingKey = OnDeviceTurnTiming.key(observation)) { reply, error ->
+            OnDeviceGptDebugJournal.record(context,prompt,reply?.text,SystemClock.elapsedRealtime())
             if (reply == null) {
                 report(T043GptDecisionContract.Review(false, "CLOUD_FAILURE: ${error ?: "UNKNOWN"}"))
                 return@requestModelText

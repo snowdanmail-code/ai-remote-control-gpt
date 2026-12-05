@@ -201,6 +201,21 @@ class MainActivity : Activity() {
                 runOnUiThread { cloudStatus.text = message }
             }
         }
+        button("CHATGPT — ЛОКАЛЬНЫЙ ОТЛАДОЧНЫЙ ЖУРНАЛ") {
+            if (OnDeviceGptDebugJournal.enabled(this@MainActivity)) {
+                OnDeviceGptDebugJournal.setEnabled(this@MainActivity,false)
+                cloudStatus.text = "Отладочный журнал GPT выключен; локальные файлы очищены"
+            } else android.app.AlertDialog.Builder(this@MainActivity)
+                .setTitle("Включить локальный журнал GPT?")
+                .setMessage("Только игровой T043-промпт и структурированный JSON-ответ. " +
+                    "Файлы остаются в приватной памяти приложения; максимум 2 × 64 КБ. " +
+                    "Токены и сетевые заголовки не сохраняются. Некорректные ответы — только размер и хеш.")
+                .setNegativeButton("Отмена",null)
+                .setPositiveButton("Включить") { _, _ ->
+                    OnDeviceGptDebugJournal.setEnabled(this@MainActivity,true)
+                    cloudStatus.text = "Локальный журнал GPT включён"
+                }.show()
+        }
         label("Облачный ИИ подключается для испытаний и рекомендаций. " +
             "Реальные касания в 1win не разрешаются результатом тестового запроса.")
         status = TextView(this).apply { textSize = 16f; text = "Захват выключен"; content.addView(this) }
