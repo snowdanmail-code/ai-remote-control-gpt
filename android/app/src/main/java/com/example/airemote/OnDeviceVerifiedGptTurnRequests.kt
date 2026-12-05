@@ -15,6 +15,8 @@ object OnDeviceVerifiedGptTurnRequests {
     )
 
     private var requested: TurnKey? = null
+    private var equityWaitKey: TurnKey? = null
+    private var equityWaitStartedAt = 0L
     @Volatile private var requestSerial = 0L
     @Volatile private var lastReason = "GPT: ожидание подтверждённого хода"
     @Volatile private var opponentStatus = "накапливаем наблюдения"
@@ -22,6 +24,8 @@ object OnDeviceVerifiedGptTurnRequests {
     @Synchronized fun reset() {
         requestSerial++
         requested = null
+        equityWaitKey = null
+        equityWaitStartedAt = 0L
         lastReason = "GPT: сеанс остановлен"
         opponentStatus = "накапливаем наблюдения"
     }
@@ -51,14 +55,23 @@ object OnDeviceVerifiedGptTurnRequests {
         val key = TurnKey(observation.tableId, observation.handId,
             observation.turnId, observation.view.captureEpoch, observation.windowGeneration)
         if (key == requested) return false
-        if (observation.screenDerived && observation.equityEvidence?.matches(observation) != true) {
-            val remaining = observation.timerRemainingMs?.minus(
-                android.os.SystemClock.elapsedRealtime() - observation.view.capturedAtMs)
-            lastReason = if (remaining != null && remaining > 3_000L)
-                "GPT: ждём модельную оценку equity и полный состав мест"
-            else "GPT: equity не готова в бюджете хода; запрос не отправлен"
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (equityWaitKey != key) {
+            equityWaitKey = key
+            equityWaitStartedAt = now
+        }
+        val hasEstimate = observation.equityEvidence?.matches(observation) == true
+        val equityMode = if (observation.screenDerived) OptionalEquityRequestPolicy.decide(
+            hasEstimate, observation.screenActiveOpponents, now - equityWaitStartedAt,
+            observation.timerRemainingMs?.minus(now - observation.view.capturedAtMs))
+            else if (hasEstimate) OptionalEquityRequestPolicy.Result.SEND_ESTIMATE
+            else OptionalEquityRequestPolicy.Result.SEND_UNAVAILABLE
+        if (equityMode == OptionalEquityRequestPolicy.Result.WAIT) {
+            lastReason = "GPT: краткое ожидание equity"
             return false
         }
+        val equityNote = if (hasEstimate) "equity=model_estimate"
+            else "equity=unavailable: " + observation.screenEquityReason
         val profiles = if (observation.screenDerived) emptyList()
             else OnDeviceOpponentAwareness.verifiedProfilesForTurn()
         // Session popup metrics are read-only and never a verified identity
@@ -88,7 +101,7 @@ object OnDeviceVerifiedGptTurnRequests {
         }
         requested = key
         val serial = ++requestSerial
-        lastReason = "GPT: анализ подтверждённого хода"
+        lastReason = "GPT: анализ подтверждённого хода · $equityNote"
         val started = ChatGptCloudBridge.askVerifiedTurnDecision(
             context.applicationContext, observation, cards, profiles,
             sessionStats, handSeats, verifiedActorSeatRefs,
@@ -105,8 +118,8 @@ object OnDeviceVerifiedGptTurnRequests {
             synchronized(this) {
                 if (requestSerial == serial && requested == key)
                     lastReason = if (result.accepted)
-                        "GPT: кандидат сохранён; ожидается новый проверенный кадр"
-                    else "GPT: ${result.reason}"
+                        "GPT: кандидат сохранён; ожидается новый проверенный кадр · $equityNote"
+                    else "GPT: ${result.reason} · $equityNote"
             }
         }
         // A refused start has no network request. Another verified frame can

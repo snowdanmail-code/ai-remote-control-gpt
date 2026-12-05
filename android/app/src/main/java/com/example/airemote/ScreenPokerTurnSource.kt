@@ -181,8 +181,12 @@ internal class ScreenPokerTurnSource {
             pot, cost, taps, selectedBetChips = amount, minVerifiedBetChips = amount,
             maxVerifiedBetChips = amount, independentlyMatchedCards = VerifiedDecisionCards(cards.hole, cards.community),
             screenDerived = true, screenHeroSeat = heroSeat, screenDealerSeat = dealer)
-        val opponents = active?.takeIf { it == old.activeOpponents } ?: return observation
-        return observation.copy(equityEvidence = equityCache.offer(observation, opponents))
+        val opponents = active?.takeIf { it == old.activeOpponents }
+            ?: return observation.copy(screenEquityReason = "INCOMPLETE_OR_UNSTABLE_ROSTER")
+        val estimate = equityCache.offer(observation, opponents)
+        return observation.copy(equityEvidence = estimate,
+            screenActiveOpponents = opponents.size,
+            screenEquityReason = if (estimate != null) "MODEL_ESTIMATE" else "ESTIMATE_PENDING_OR_UNAVAILABLE")
     }
 
     private fun precomputeScope(ticket: OcrFrameTicket, frame: FrameInfo,

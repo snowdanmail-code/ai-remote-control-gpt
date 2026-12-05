@@ -93,16 +93,17 @@ object T043GptDecisionContract {
                     observation.selectedBetChips, observation.minVerifiedBetChips, observation.maxVerifiedBetChips)))
                 .put("t", observation.timerRemainingMs ?: JSONObject.NULL)
                 .put("q", JSONArray(listOf(math.bestHand?.category?.name, math.bestHand?.tiebreak,
-                    math.potOddsRequiredEquity, trustedEquity?.potShare, trustedEquity?.provenance,
-                    trustedEquity?.estimateKind, trustedEquity?.independentSampleCount,
-                    trustedEquity?.modelInputs?.opponents)))
+                    math.potOddsRequiredEquity, trustedEquity?.potShare ?: "unavailable",
+                    trustedEquity?.provenance, trustedEquity?.estimateKind ?: "unavailable",
+                    trustedEquity?.independentSampleCount,
+                    trustedEquity?.modelInputs?.opponents ?: observation.screenActiveOpponents)))
                 .put("s", JSONArray(listOf(observation.screenHeroSeat, observation.screenDealerSeat)))
             view.screenWager?.let { data.put("w", JSONArray(listOf(it.committed, it.basis.name))) }
             if (encodedProfiles.isNotEmpty()) data.put("p", JSONArray(encodedProfiles))
             if (observedSeatActions.isNotEmpty()) data.put("b", JSONArray(observedSeatActions.toSortedMap()
                 .map { (seat, action) -> listOf(seat, action.name) }))
             val request = "NLHE chip units. c=2 hole then board; a=legal; m=pot,call,selected,min,max; " +
-                "t=ms; q=category,kickers,pot odds,equity,source,kind,samples,opponents; s=hero,button; w=committed,display basis; b=badges. " +
+                "t=ms; q=category,kickers,pot odds,equity,source,kind,samples,opponents (null=unknown); s=hero,button; w=committed,display basis; b=badges. " +
                 (if (encodedProfiles.isEmpty()) "" else
                     "p=seat,hands,raise,bet,call,check,fold,all-in,preflop raise,faced bet,fold/call/raise facing bet,style,street samples (P/F/T/R). " +
                         "Screen samples are partial. Adjust only to repeat evidence; otherwise baseline. ") +

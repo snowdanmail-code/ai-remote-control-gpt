@@ -38,7 +38,10 @@ data class AutonomousObservation(
     val independentlyMatchedCards: VerifiedDecisionCards? = null,
     val screenDerived: Boolean = false,
     val screenHeroSeat: Int? = null,
-    val screenDealerSeat: Int? = null
+    val screenDealerSeat: Int? = null,
+    /** Exact roster size only when independently known; null is unknown. */
+    val screenActiveOpponents: Int? = null,
+    val screenEquityReason: String = "NOT_MEASURED"
 )
 
 data class AutonomousDecision(
