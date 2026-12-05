@@ -121,7 +121,8 @@ object OnDeviceCashLobbySelection {
         if (!scanning()) return
         val phase = current.phase
         val message = when (phase) {
-            CashLobbySelectionPhase.WAITING_SORT_MENU -> "OCR не подтвердил меню сортировки"
+            CashLobbySelectionPhase.WAITING_SORT_MENU -> "OCR не подтвердил меню сортировки: " +
+                OnDeviceOneWinCashLobby.diagnosticStatus()
             CashLobbySelectionPhase.WAITING_SORTED_LOBBY -> "OCR не подтвердил список после сортировки"
             CashLobbySelectionPhase.WAITING_SCROLLED_LOBBY -> "Новый участок списка после свайпа не подтверждён"
             else -> return

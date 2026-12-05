@@ -42,6 +42,27 @@ class OneWinCashLobbyBrowsingTest {
             line("Игроки по возрастанию", 520, 319))))
     }
 
+    @Test fun splitSortLabelsFromReportedPortraitAreReadAndPartialMenuBlocksRows() {
+        fun word(value: String, left: Int, right: Int, y: Int) =
+            PositionedOcrLine(value, NormalizedTextBox(left, y, right, y + 16))
+        val header = listOf(word("Отсортировано", 57, 249, 170),
+            word("по", 254, 300, 170))
+        val options = listOf(
+            word("Ставки по", 57, 202, 227),
+            word("возрастанию", 208, 420, 227),
+            word("Ставки по убыванию", 57, 383, 277),
+            word("Игроки по возрастанию", 57, 423, 327),
+            word("Игроки по убыванию", 57, 394, 377))
+        val all = header + options
+        assertEquals(4, OneWinCashLobbySortParser.read(all)?.options?.size)
+        val partial = header + options.take(2) + listOf(
+            line("Кэш-Игры", 400, 70), line("Холдем", 60, 430),
+            line("5/6", 540, 470), line("Бай-ин: 0.80$/2$", 740, 430))
+        assertNull(OneWinCashLobbySortParser.read(partial))
+        assertEquals(1, OneWinCashLobbySortParser.inspect(partial)?.options?.size)
+        assertEquals("SORT_MENU_VISIBLE", OneWinCashLobbyParser.read(partial).reason)
+    }
+
     private fun table(name: String, big: Long = 4L, price: Long = 160L) =
         OneWinCashLobbyTable(name, 4, 6, 2L, big,
             price, price * 2, 60L,

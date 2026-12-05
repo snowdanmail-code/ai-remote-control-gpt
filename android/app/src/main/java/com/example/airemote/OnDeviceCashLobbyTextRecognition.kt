@@ -106,6 +106,73 @@ object OnDeviceCashLobbyTextRecognition {
         } finally { tess.clear() }
     }
 
+    /** Read-only, focused OCR of the actual portrait sorting popup.
+     * A real recognized header is required; no label or position is invented.
+     * The ordinary parser and independent-frame agreement remain in force.
+     */
+    private fun recoverPortraitSortMenu(
+        tess: TessBaseAPI, bitmap: Bitmap, primary: List<PositionedOcrLine>
+    ): List<PositionedOcrLine>? {
+        if (OneWinCashLobbySortParser.read(primary) != null) return primary
+        if (bitmap.width < 320 || bitmap.height < bitmap.width * 1.75 ||
+            bitmap.height > bitmap.width * 2.55) return null
+        val w = bitmap.width
+        val h = bitmap.height
+        val knownHeader = OneWinCashLobbySortParser.inspect(primary) != null
+        val upper = primary.filter { it.box.centerY() in 25..120 }
+            .joinToString(" ") { it.text.lowercase() }
+        val cashHeader = (upper.contains("кэш") && upper.contains("игр")) ||
+            upper.contains("cash games")
+        if (!knownHeader && !cashHeader) return null
+        fun crop(top: Int, bottom: Int): List<PositionedOcrLine> {
+            val x = w * 35 / 1000
+            val y = h * top / 1000
+            val width = w * 450 / 1000 - x
+            val height = h * bottom / 1000 - y
+            val raw = Bitmap.createBitmap(bitmap, x, y, width, height)
+            val scale = if (w < 850) 2 else 1
+            val prepared = if (scale == 1) raw else
+                Bitmap.createScaledBitmap(raw, width * scale, height * scale, true)
+            try {
+                return readLines(tess, prepared, w * scale, h * scale, x * scale, y * scale)
+            } finally {
+                if (prepared !== raw) prepared.recycle()
+                raw.recycle()
+            }
+        }
+        tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_LINE)
+        try {
+            val header = crop(151, 205).filter {
+                OneWinCashLobbySortParser.inspect(listOf(it)) != null
+            }
+            if (!knownHeader && header.isEmpty()) return null
+            val bands = listOf(211 to 258, 261 to 308, 311 to 358, 361 to 408)
+            var combined = primary
+            if (header.isNotEmpty() && !knownHeader)
+                combined = combined.filterNot {
+                    it.box.centerX() in 50..485 && it.box.centerY() in 151..205
+                } + header
+            for ((index, band) in bands.withIndex()) {
+                val action = OneWinLobbySort.entries[index]
+                if (OneWinCashLobbySortParser.inspect(combined)?.options?.containsKey(action) == true)
+                    continue
+                val recovered = crop(band.first, band.second).filter {
+                    it.text.trim().lowercase().replace(Regex("""\s+"""), " ") ==
+                        action.russianLabel.lowercase()
+                }
+                if (recovered.size == 1) {
+                    combined = combined.filterNot {
+                        it.box.centerX() in 50..485 && it.box.centerY() in band.first..band.second
+                    } + recovered
+                }
+            }
+            // Even partial recognized headings must suppress table-row OCR.
+            return combined
+        } finally {
+            tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
+        }
+    }
+
     private fun recoverBuyInButtons(
         tess: TessBaseAPI, bitmap: Bitmap,
         primary: List<PositionedOcrLine>
@@ -255,8 +322,10 @@ object OnDeviceCashLobbyTextRecognition {
                     val tess = engineFor(app)
                     val primary = readLines(tess, bitmap)
                     val lines = if (recoverLobbyButtons) {
-                        val recovered = recoverBuyInButtons(tess, bitmap, primary)
-                        recoverPortraitLobby(tess, bitmap, recovered)
+                        recoverPortraitSortMenu(tess, bitmap, primary) ?: run {
+                            val recovered = recoverBuyInButtons(tess, bitmap, primary)
+                            recoverPortraitLobby(tess, bitmap, recovered)
+                        }
                     } else primary
                     LocalOcrSnapshot(lines, SystemClock.elapsedRealtime() - started)
                 } finally { bitmap.recycle() }

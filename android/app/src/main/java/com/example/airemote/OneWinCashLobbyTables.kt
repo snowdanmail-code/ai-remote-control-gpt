@@ -140,7 +140,7 @@ object OneWinCashLobbyParser {
         val valid = lines.filter { it.box.valid() && it.text.length in 1..70 }
         // A dropdown overlays the left half of the rows. Never treat OCR
         // of partly concealed table names as a legal table-entry target.
-        if (OneWinCashLobbySortParser.read(valid) != null)
+        if (OneWinCashLobbySortParser.inspect(valid) != null)
             return OneWinCashLobbyReading(false, emptyList(), "SORT_MENU_VISIBLE")
         val upper = valid.filter { it.box.centerY() in 25..210 }
             .joinToString(" ") { it.text.lowercase().replace(ws, " ") }

@@ -162,6 +162,16 @@ object OnDeviceOneWinCashLobby {
                 }
                 priorSort = null
                 confirmedSort = null
+                val partialMenu = lines?.let(OneWinCashLobbySortParser::inspect)
+                if (partialMenu != null) {
+                    previous = null
+                    result = null
+                    parseDiagnostic = "Меню сортировки: распознано " +
+                        partialMenu.options.size + "/4; отсутствуют: " +
+                        OneWinLobbySort.entries.filterNot { partialMenu.options.containsKey(it) }
+                            .joinToString { it.russianLabel }
+                    return@synchronized
+                }
                 val scan = lines?.let(OneWinCashLobbyParser::read)
                 val counters = if (lines != null && scan != null)
                     OneWinCashLobbyReadOnlyDiagnostics.summarize(lines, scan)
