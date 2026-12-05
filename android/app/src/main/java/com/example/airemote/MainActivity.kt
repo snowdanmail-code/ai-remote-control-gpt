@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private val cloudUiTick = object : Runnable {
         override fun run() {
             advanceGuidedLaunch()
+            OnDeviceAnalysisReport.sample(this@MainActivity)
             if (guidedLaunch == null && !FrameStore.isCapturing &&
                 OnDeviceCaptureLifecycle.gate.mayRequestNewCapture() &&
                 !OperatorStopStore.isStopped(this@MainActivity)) {
@@ -94,7 +95,7 @@ class MainActivity : Activity() {
                     modelReady -> "Можно начать учебную сессию"
                     else -> "Для учебной сессии подключите ChatGPT"
                 }
-                val details = ready + "\n" + SessionPermissionText.current(this@MainActivity) +
+                val details = ready + "\n" + OnDeviceSessionPermissionText.current(this@MainActivity) +
                     "\n" + CurrentGameStateText.seatingStatus()
                 if (readiness.text != details) readiness.text = details
                 snowdenCore.state = when {
@@ -215,21 +216,7 @@ class MainActivity : Activity() {
                 runOnUiThread { cloudStatus.text = message }
             }
         }
-        button("CHATGPT — ЛОКАЛЬНЫЙ ОТЛАДОЧНЫЙ ЖУРНАЛ") {
-            if (OnDeviceGptDebugJournal.enabled(this@MainActivity)) {
-                OnDeviceGptDebugJournal.setEnabled(this@MainActivity,false)
-                cloudStatus.text = "Отладочный журнал GPT выключен; локальные файлы очищены"
-            } else android.app.AlertDialog.Builder(this@MainActivity)
-                .setTitle("Включить локальный журнал GPT?")
-                .setMessage("Только игровой T043-промпт и структурированный JSON-ответ. " +
-                    "Файлы остаются в приватной памяти приложения; максимум 2 × 64 КБ. " +
-                    "Токены и сетевые заголовки не сохраняются. Некорректные ответы — только размер и хеш.")
-                .setNegativeButton("Отмена",null)
-                .setPositiveButton("Включить") { _, _ ->
-                    OnDeviceGptDebugJournal.setEnabled(this@MainActivity,true)
-                    cloudStatus.text = "Локальный журнал GPT включён"
-                }.show()
-        }
+        label("Локальный отчёт GPT включён постоянно: только структурированные данные, без токенов.")
         label("Облачный ИИ подключается для испытаний и рекомендаций. " +
             "Реальные касания в 1win не разрешаются результатом тестового запроса.")
         status = TextView(this).apply { textSize = 16f; text = "Захват выключен"; content.addView(this) }
@@ -1143,16 +1130,24 @@ class MainActivity : Activity() {
     }
 
     private fun exportDiagnostics() {
-        if (!SnowdenDiagnosticReport.file(this).baseFile.exists()) {
-            status.text = "Сначала запустите диагностику на главной."
-            return
+        OnDeviceAnalysisReport.export(this) { outcome ->
+            runOnUiThread {
+                outcome.onSuccess { file ->
+                    runCatching {
+                        val uri=androidx.core.content.FileProvider.getUriForFile(this,
+                            packageName+".analysis-report",file)
+                        val send=Intent(Intent.ACTION_SEND).apply {
+                            type="application/json"
+                            putExtra(Intent.EXTRA_STREAM,uri)
+                            clipData=android.content.ClipData.newRawUri("Отчёт диагностики",uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(send,"Поделиться отчётом"))
+                        status.text="Отчёт сформирован."
+                    }.onFailure { status.text="Не удалось открыть меню Поделиться." }
+                }.onFailure { status.text="Не удалось создать отчёт." }
+            }
         }
-        @Suppress("DEPRECATION")
-        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/json"
-            putExtra(Intent.EXTRA_TITLE, "snowden-diagnostics.json")
-        }, diagnosticsExportRequest)
     }
 
     /**
@@ -1889,6 +1884,7 @@ class MainActivity : Activity() {
         // A new background generation allows read-only capture in another app.
         // This does NOT establish that the other app is the intended poker table.
         AppVisibilityGate.onActivityHidden()
+        OnDeviceAnalysisReport.event(this,"app_closed","Activity.onStop; экран оператора скрыт")
         super.onStop()
     }
 

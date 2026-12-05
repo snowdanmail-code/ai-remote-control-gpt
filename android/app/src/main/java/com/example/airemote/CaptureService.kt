@@ -133,6 +133,7 @@ class CaptureService : Service() {
                 val image = images.acquireLatestImage() ?: return@setOnImageAvailableListener
                 try {
                     FrameStore.noteImage(requestedEpoch)
+                    OnDeviceAnalysisReport.sample(applicationContext)
                     val now = SystemClock.elapsedRealtime()
                     val visibilityTicket = AppVisibilityGate.acquireTicket()
                     val captureEpoch = FrameStore.captureEpoch
@@ -587,6 +588,7 @@ class CaptureService : Service() {
                 captureEpoch = requestedEpoch)
         } catch (error: Exception) {
             CaptureEndNotice.record(applicationContext,CaptureEndCause.START_ERROR)
+            OnDeviceAnalysisReport.event(applicationContext,"capture_error","MediaProjection start error")
             OnDeviceCaptureLifecycle.gate.requestStop()
             OnDeviceLiveActionControl.stop()
             FrameStore.captureError = error.message ?: "Ошибка MediaProjection"
@@ -642,6 +644,8 @@ class CaptureService : Service() {
         OnDeviceVerifiedHandCompletion.resetTransientEvidence()
         windowTracker.reset()
         OnDeviceCaptureLifecycle.gate.completeStop()
+        OnDeviceAnalysisReport.event(applicationContext,"capture_end",
+            CaptureEndNotice.message(applicationContext) ?: "UNKNOWN")
         super.onDestroy()
     }
 }

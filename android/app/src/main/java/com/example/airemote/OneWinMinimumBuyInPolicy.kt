@@ -33,11 +33,15 @@ object OneWinMinimumBuyInPolicy {
         val balance = reading.availableCents ?: return unknown("Баланс не прочитан")
         val actual = reading.inputCents ?: return unknown("Поле бай-ина не прочитано")
         val debit = reading.debitCents ?: return unknown("Списание не прочитано")
-        if (min <= 0 || min > max || min > limits.maxBuyInCents ||
-            balance < min || small <= 0 || big <= small ||
-            big > limits.maxBigBlindCents || debit != actual ||
-            actual !in min..max)
-            return unknown("Минимум или суммы не согласованы с лимитами")
+        if (min <= 0 || min > max || small <= 0 || big <= small)
+            return unknown("Некорректный диапазон SB/BB или MIN/MAX")
+        if (min > limits.maxBuyInCents)
+            return unknown("Лимит бай-ина: MIN=$min > MAX_BUYIN=${limits.maxBuyInCents} (сотые)")
+        if (big > limits.maxBigBlindCents)
+            return unknown("Лимит блайнда: BB=$big > MAX_BB=${limits.maxBigBlindCents} (сотые)")
+        if (balance < min) return unknown("Недостаточный баланс для минимума")
+        if (debit != actual || actual !in min..max)
+            return unknown("Сумма списания или поле ввода не согласованы")
         if (actual != min) {
             if (minimumAlreadyTapped) return unknown(
                 "Мин уже нажимали, но новое значение не подтвердилось")

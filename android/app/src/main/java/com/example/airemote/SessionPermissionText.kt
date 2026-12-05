@@ -2,12 +2,6 @@ package com.example.airemote
 
 /** Read-only presentation; does not grant or change any permissions. */
 internal object SessionPermissionText {
-    fun current(context: android.content.Context): String = render(
-        OperatorStopStore.isStopped(context),LiveGamePermissionGate.permitted(),FrameStore.isCapturing,
-        LiveGamePermissionGate.packageName()?.let {
-            LiveGamePermissionGate.permitsVirtualChipActions(it,FrameStore.captureEpoch)
-        } == true,LiveForegroundProbe.connected())
-
     fun render(stopped: Boolean, permitted: Boolean, capturing: Boolean,
                boundToCapture: Boolean, accessibility: Boolean): String {
         val status = when {

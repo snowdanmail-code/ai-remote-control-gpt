@@ -731,6 +731,7 @@ object OnDeviceOneWinPreSeatScanner {
                     !LocalPlayerCheckPilot.isActive()) {
                     val decision = OneWinMinimumBuyInPolicy.evaluate(
                         agreed, limits, minimumTapAttempted, selectedTable)
+                    OnDeviceAnalysisReport.event(context,"buyin",decision.explanation)
                     when (decision.step) {
                         OneWinMinBuyInStep.PRESS_OK -> {
                             if (LiveGamePermissionGate.permitsVirtualChipActions(

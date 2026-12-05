@@ -1,0 +1,94 @@
+package com.example.airemote
+
+import android.content.Context
+import android.os.SystemClock
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Always-on local diagnostics. Only allow-listed, bounded diagnostics are stored.
+ * No network transmission. Export is explicit; no screenshots or credentials.
+ */
+internal object OnDeviceAnalysisReport {
+    private val worker=Executors.newSingleThreadExecutor()
+    private val ringLock=Any()
+    private var ring: AnalysisReportRing?=null
+    private var lastSample=0L
+    private var lastSignature=""
+    private var queued=false
+    private fun store(context: Context): AnalysisReportRing = synchronized(ringLock) {
+        ring ?: AnalysisReportRing(File(context.applicationContext.filesDir,"analysis-report")).also { ring=it }
+    }
+    fun event(context: Context, kind: String, detail: String) {
+        if (kind !in setOf("state","stop","capture_end","capture_error","app_closed","equity","buyin","lobby","timing","ocr")) return
+        runCatching {
+            store(context).append(JSONObject().put("elapsed_ms",SystemClock.elapsedRealtime())
+                .put("wall_ms",System.currentTimeMillis()).put("kind",kind)
+                .put("detail",detail.take(2000)).toString())
+        }
+    }
+    @Synchronized fun sample(context: Context) {
+        val now=SystemClock.elapsedRealtime()
+        if (queued || now-lastSample<2000L) return
+        queued=true; lastSample=now
+        val app=context.applicationContext
+        worker.execute {
+            try {
+                val facts=CurrentGameStateText.describe(app,SystemClock.elapsedRealtime())+"\n"+
+                    OnDeviceSessionPermissionText.current(app)+"\n"+CurrentGameStateText.seatingStatus()+"\n"+
+                    "AUTO: "+OnDeviceAutonomousRuntime.status().state
+                val timing=OnDeviceTurnTiming.summary()
+                val rows=OnDeviceCashLobbySelection.tableScoreDiagnostics()
+                val ocr=OnDeviceOneWinCashLobby.diagnosticStatus()
+                val signature=listOf(facts,timing,rows,ocr).joinToString("\n")
+                if (signature!=lastSignature) {
+                    lastSignature=signature
+                    event(app,"state",facts)
+                    event(app,"timing",timing)
+                    rows.lineSequence().filter { it.isNotBlank() }.take(12).forEach { event(app,"lobby",it) }
+                    event(app,"ocr",ocr)
+                }
+            } finally { synchronized(this) { queued=false } }
+        }
+    }
+    private fun hash(file: File): String {
+        val md=MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf=ByteArray(65536)
+            while (true) { val n=input.read(buf); if(n<0) break; md.update(buf,0,n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+    fun export(context: Context, done: (Result<File>)->Unit) {
+        val app=context.applicationContext
+        worker.execute {
+            done(runCatching {
+                val info=app.packageManager.getPackageInfo(app.packageName,0)
+                val report=JSONObject().put("version",info.versionName)
+                    .put("apk_sha256",hash(File(app.applicationInfo.sourceDir)))
+                    .put("generated_at_ms",System.currentTimeMillis())
+                    .put("permission",OnDeviceSessionPermissionText.current(app))
+                    .put("state",CurrentGameStateText.describe(app,SystemClock.elapsedRealtime()))
+                    .put("seating",CurrentGameStateText.seatingStatus())
+                    .put("capture_end",CaptureEndNotice.message(app) ?: JSONObject.NULL)
+                    .put("incident_log",JSONObject(OnDeviceIncidentRecorder.exportReport(app)))
+                    .put("round_review",OnDeviceRoundReview.summary(app))
+                    .put("turn_timing",OnDeviceTurnTiming.summary())
+                    .put("state_events",JSONArray(store(app).read().mapNotNull { runCatching { JSONObject(it) }.getOrNull() }))
+                    .put("gpt_turns",JSONArray(OnDeviceGptDebugJournal.exportLines(app).mapNotNull { runCatching { JSONObject(it) }.getOrNull() }))
+                    .put("ocr_diagnostic",OnDeviceOneWinCashLobby.diagnosticStatus())
+                    .put("ocr_accuracy","UNKNOWN_NO_LABELLED_REFERENCE")
+                    .put("failure_frames","NOT_COLLECTED")
+                val dir=File(app.cacheDir,"analysis-share").apply { mkdirs() }
+                val file=File(dir,"snowden-analysis.json")
+                val atomic=android.util.AtomicFile(file)
+                val output=atomic.startWrite()
+                try { output.write(report.toString(2).toByteArray(Charsets.UTF_8)); atomic.finishWrite(output) }
+                catch (e:Exception) { atomic.failWrite(output); throw e }
+                file
+            })
+        }
+    }
+}

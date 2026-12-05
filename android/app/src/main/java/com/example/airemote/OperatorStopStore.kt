@@ -33,6 +33,7 @@ object OperatorStopStore {
         val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(STOPPED, true).commit()
         OnDeviceIncidentRecorder.record(context, IncidentCode.OPERATOR_STOP, IncidentSeverity.INFO)
+        OnDeviceAnalysisReport.event(context,"stop","STOP; authorization revoked")
         return saved
     }
 

@@ -72,6 +72,7 @@ object OnDeviceVerifiedGptTurnRequests {
         }
         val equityNote = if (hasEstimate) "equity=model_estimate"
             else "equity=unavailable: " + observation.screenEquityReason
+        OnDeviceAnalysisReport.event(context,"equity",equityNote)
         val profiles = if (observation.screenDerived) emptyList()
             else OnDeviceOpponentAwareness.verifiedProfilesForTurn()
         // Session popup metrics are read-only and never a verified identity

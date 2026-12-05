@@ -16,6 +16,12 @@
         android:theme="@style/SnowdenTheme"
         android:allowBackup="false"
         android:usesCleartextTraffic="false">
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.analysis-report"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/analysis_report_paths"/>
+        </provider>
         <!-- Internal-only safe gesture test; never exported to other apps. -->
         <activity android:name=".SnowdenTrainingActivity" android:exported="false"/>
         <activity android:name=".T051ActionLabActivity" android:exported="false"/>
