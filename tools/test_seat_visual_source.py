@@ -50,7 +50,7 @@ class SeatVisualSourceTests(unittest.TestCase):
 
     def test_version_increment_and_previous_qa_present(self):
         self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", (ROOT/'android/app/build.gradle.kts').read_text()).group(1)), 60)
-        self.assertTrue((ROOT/'QA_v2.14.23.json').exists())
+        self.assertTrue((ROOT/'archive/QA_v2.14.23.json').exists())
 
 if __name__ == '__main__':
     unittest.main()

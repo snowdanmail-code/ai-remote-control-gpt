@@ -54,7 +54,7 @@ class OpponentAwarenessSourceTests(unittest.TestCase):
         self.assertIn('OPPONENT_HAND_STORAGE_FAILED',output)
 
     def test_prev_release_kept(self):
-        self.assertTrue((ROOT/'QA_v2.14.22.json').exists())
+        self.assertTrue((ROOT/'archive/QA_v2.14.22.json').exists())
         gradle = (ROOT/'android/app/build.gradle.kts').read_text()
         self.assertRegex(gradle, r'versionName = "2\.14\.\d+[^"]*"')
         self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", gradle).group(1)), 60)
