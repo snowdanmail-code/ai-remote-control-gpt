@@ -119,6 +119,7 @@ object OnDeviceOperatorLiveTrace {
         changed("Захват", if (capture) "Активен" else "Неактивен", now)
         changed("AUTO", autoLine, now)
         changed("GPT", gpt, now)
+        changed("Задержки", OnDeviceTurnTiming.summary(), now)
         changed("Проверка хода", "${cycle.stage}: ${cycle.description}", now)
         val origin = FrameStore.windowOrigin
         val screenTurn = if (stop || !capture) null else OnDeviceOneWinVisualEffects.currentTurn(

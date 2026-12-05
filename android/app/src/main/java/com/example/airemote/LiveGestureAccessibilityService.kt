@@ -431,6 +431,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val path = Path().apply { moveTo(area.centerX.toFloat(), area.centerY.toFloat()) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
+            val dispatchAt = SystemClock.elapsedRealtime()
             val submitted = dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     if (command.verifiedWagerChips != null &&
@@ -456,6 +457,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 if (submitted) IncidentCode.COMMAND_DISPATCHED else IncidentCode.COMMAND_REJECTED,
                 if (submitted) IncidentSeverity.INFO else IncidentSeverity.ERROR,
                 command.captureEpoch, command.basedOnFrame, action = command.action.name)
+            if (submitted) OnDeviceTurnTiming.ledger.dispatch(command.captureEpoch, command.basedOnFrame, dispatchAt)
             onAccepted(submitted)
             if (!submitted) OnDeviceLiveActionControl.guard.stop()
         }

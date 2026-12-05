@@ -668,6 +668,7 @@ object ChatGptCloudBridge {
     private fun requestModelText(context: Context, prompt: String,
                                  stillNeeded: () -> Boolean = { true },
                                  reuseTurnModel: Boolean = false,
+                                 timingKey: TurnTimingKey? = null,
                                  completed: (CloudTextReply?, String?) -> Unit): Boolean {
         appContext = context.applicationContext
         if (prompt.isBlank() || prompt.length > 1600) {
@@ -720,9 +721,14 @@ object ChatGptCloudBridge {
                 val body = JSONObject().put("model", slug).put("store", false)
                     .put("stream", true).put("input", input)
                 check(generation == operations.generation()) { "Session changed" }
+                fun mark(stage: TurnTimingStage) {
+                    timingKey?.let { OnDeviceTurnTiming.ledger.mark(it, stage, SystemClock.elapsedRealtime()) }
+                }
+                mark(TurnTimingStage.REQUEST)
                 val answer = if (lastModelsUsedDoh) {
                     val response = ChatGptDohTransport.call("https://api.openai.com/v1/responses",
-                        "POST", bearer, "application/json", body.toString().toByteArray(Charsets.UTF_8))
+                        "POST", bearer, "application/json", body.toString().toByteArray(Charsets.UTF_8),
+                        onFirstBodyByte = { mark(TurnTimingStage.FIRST_BYTE) })
                     if (response.status !in 200..299)
                         throw classifiedHttpError(response.status, response.body, response.requestId)
                     java.io.BufferedReader(java.io.StringReader(response.body)).use(::readCompletedResponse)
@@ -731,11 +737,22 @@ object ChatGptCloudBridge {
                         "application/json", body.toString().toByteArray(Charsets.UTF_8))
                     try {
                         if (c.responseCode !in 200..299) throw httpError(c)
-                        c.inputStream.bufferedReader(Charsets.UTF_8).use(::readCompletedResponse)
+                        // Stamp the first actual body read, not response headers.
+                        val stream = object : java.io.FilterInputStream(c.inputStream) {
+                            private var seen = false
+                            private fun stamp(count: Int) {
+                                if (count > 0 && !seen) { seen = true; mark(TurnTimingStage.FIRST_BYTE) }
+                            }
+                            override fun read(): Int = super.read().also { if (it >= 0) stamp(1) }
+                            override fun read(bytes: ByteArray, off: Int, len: Int): Int =
+                                super.read(bytes,off,len).also { stamp(it) }
+                        }
+                        stream.bufferedReader(Charsets.UTF_8).use(::readCompletedResponse)
                     } finally { c.disconnect() }
                 }
                 if (generation == operations.generation()) {
                     val receivedAt = SystemClock.elapsedRealtime()
+                    timingKey?.let { OnDeviceTurnTiming.ledger.mark(it, TurnTimingStage.RESPONSE, receivedAt) }
                     val timing = "всего ${receivedAt - startedAt} мс · " +
                         "сеанс ${tokenReadyAt - startedAt} мс · " +
                         "модель ${modelReadyAt - tokenReadyAt} мс · " +
@@ -852,7 +869,8 @@ object ChatGptCloudBridge {
             report(T043GptDecisionContract.Review(false, "UNVERIFIED_OR_STALE_TURN"))
             return false
         }
-        return requestModelText(context, prompt, stillNeeded = stillNeeded, reuseTurnModel = true) { reply, error ->
+        return requestModelText(context, prompt, stillNeeded = stillNeeded, reuseTurnModel = true,
+            timingKey = OnDeviceTurnTiming.key(observation)) { reply, error ->
             if (reply == null) {
                 report(T043GptDecisionContract.Review(false, "CLOUD_FAILURE: ${error ?: "UNKNOWN"}"))
                 return@requestModelText

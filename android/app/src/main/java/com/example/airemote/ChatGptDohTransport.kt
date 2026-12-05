@@ -75,7 +75,8 @@ internal object ChatGptDohTransport {
     fun call(
         url: String, method: String, bearer: String? = null,
         contentType: String? = null, body: ByteArray? = null,
-        maxBytes: Int = 1_000_000
+        maxBytes: Int = 1_000_000,
+        onFirstBodyByte: (() -> Unit)? = null
     ): Reply {
         val target = validateTarget(url)
         require(method == "GET" || method == "POST")
@@ -118,6 +119,7 @@ internal object ChatGptDohTransport {
                     while (true) {
                         val read = it.read(buffer)
                         if (read == -1) break
+                        if (read > 0 && output.size() == 0) onFirstBodyByte?.invoke()
                         require(output.size() + read <= maxBytes) { "Oversized OpenAI response" }
                         output.write(buffer, 0, read)
                     }

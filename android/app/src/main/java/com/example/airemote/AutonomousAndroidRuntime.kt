@@ -384,6 +384,7 @@ object OnDeviceAutonomousRuntime {
             handNumber) ?: return
         if (FrameStore.latest !== frame || !OnDeviceVerifiedDispatchAdmission.gate.admitScreenTurn(
                 obs, now, OperatorStopStore.isStopped(context))) return
+        OnDeviceTurnTiming.verified(obs, now)
         val result = loop.onVerifiedObservation(obs, now,
             operatorStopped = OperatorStopStore.isStopped(context), captureActive = FrameStore.isCapturing,
             externalAutomationAllowed = LiveGamePermissionGate.permitted())
@@ -427,7 +428,11 @@ object OnDeviceAutonomousRuntime {
             now, operatorStopped = OperatorStopStore.isStopped(context),
             captureActive = FrameStore.isCapturing,
             externalAutomationAllowed = LiveGamePermissionGate.permitted())
-        if (controller === loop) publishLoopResult(result, now)
+        if (controller === loop) {
+            if (result.state == AutoLoopState.CONFIRMED)
+                OnDeviceTurnTiming.ledger.mark(OnDeviceTurnTiming.key(turn), TurnTimingStage.EFFECT, now)
+            publishLoopResult(result, now)
+        }
     }
 
     private fun publishLoopResult(result: AutonomousLoopResult, now: Long) {

@@ -136,6 +136,8 @@ object OnDeviceAutomaticOcr {
                                 FrameStore.confirmedTurnVisual, actions)
                         }
                         if (fusedPublished) {
+                            OnDeviceTurnTiming.ledger.ocr(ticket.captureEpoch, ticket.frameSequence,
+                                ticket.capturedAtMs, finishedAt)
                             val profile = OnDeviceRealFrameRegions.activeProfile()
                             val vacancies = if (profile != null &&
                                 OnDeviceOneWinTableAutoExit.status().phase == OneWinTableExitPhase.WATCHING &&
