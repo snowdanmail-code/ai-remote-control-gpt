@@ -49,6 +49,7 @@ object OnDeviceAutonomousRuntime {
     private var strategy: AutonomousStrategy? = null
     private val modelProposals = TurnScopedProposalMailbox()
     private val screenSource = ScreenPokerTurnSource()
+    private val manualSeatSource = ScreenPokerTurnSource()
     @Volatile private var screenArmed = false
     private var screenPause: ScreenTablePause? = null
     private var screenRecoveryFrame: OcrFrameTicket? = null
@@ -165,6 +166,7 @@ object OnDeviceAutonomousRuntime {
         OnDeviceVerifiedDispatchAdmission.clear()
         latestTurnCycle = turnTimeline.snapshot(SystemClock.elapsedRealtime())
         screenSource.reset()
+        manualSeatSource.reset()
         screenPause = null
         screenRecoveryFrame = null
         screenArmed = screen
@@ -323,12 +325,44 @@ object OnDeviceAutonomousRuntime {
             foreground.packageName != ticket.sourcePackage ||
             foreground.windowGeneration != ticket.windowGeneration ||
             now - foreground.atMs !in 0L..LiveTapSafety.MAX_FOREGROUND_AGE_MS ||
-            !OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(origin) ||
+            !origin.safeForLocalDiagnostics ||
             origin.observedPackage != ticket.sourcePackage ||
             origin.windowGeneration != ticket.windowGeneration ||
             origin.captureEpoch != ticket.captureEpoch) return
         if (OnDeviceOneWinTableAutoExit.transitionInProgress()) return
-        if (controller == null && OnDeviceCashLobbySelection.canContinueScreenAuto()) {
+        if (!OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(origin)) {
+            // The manual-seat observation path cannot act, choose a seat or
+            // confirm a buy-in. The normal dispatch admission remains mandatory.
+            if (controller != null || pause != null ||
+                OnDeviceOneWinPreSeatScanner.current().phase != OneWinPreSeatPhase.OFF ||
+                OnDeviceLiveActionControl.guard.hasUnconfirmedAction() ||
+                LocalPlayerCheckPilot.isActive() ||
+                !LiveGamePermissionGate.permitsVirtualChipActions(ticket.sourcePackage,ticket.captureEpoch) ||
+                !OnDeviceRealFrameRegions.configured() ||
+                !ChatGptCloudBridge.planUsageAuthorized(context)) {
+                manualSeatSource.reset()
+                return
+            }
+            val metrics = context.resources.displayMetrics
+            val viewport = CaptureViewport(frame.width,frame.height,metrics.widthPixels,
+                metrics.heightPixels,0,0,metrics.widthPixels,metrics.heightPixels)
+            val hero = OneWinPortraitHeroSeat.inferBottomSeat(OnDeviceRealFrameRegions.activeProfile())
+            val measured = FrameStore.lastSeatRound?.takeIf {
+                it.hasCurrentMeasurements && it.frameSequence == ticket.frameSequence
+            }
+            val stack = hero?.let { measured?.seatStacksMinor?.get(it) }
+            val obs = manualSeatSource.observe(ticket,now,frame,FrameStore.confirmedTurnVisual,
+                FrameStore.lastActionStrip,FrameStore.lastRealFrameRegions,measured,
+                viewport,hero,handNumber) ?: return
+            val panel = OnDeviceOneWinRecordedTableUi.current(now)
+            if (!ManualSeatedProof.matches(obs,panel,stack,now) ||
+                FrameStore.latest !== frame ||
+                !OnDeviceCashLobbySelection.retireForManualSeat() ||
+                !OnDeviceOneWinPreSeatScanner.acceptManualSeat(context,origin,obs,panel,stack,now)) return
+            manualSeatSource.reset()
+        }
+        if (controller == null && (OnDeviceCashLobbySelection.canContinueScreenAuto() ||
+                OnDeviceOneWinPreSeatScanner.verifiedManualSeatedIn(origin))) {
             val blocker = when {
                 !OnDeviceRealFrameRegions.configured() -> "нет калибровки игрового экрана"
                 !ChatGptCloudBridge.planUsageAuthorized(context) -> "ChatGPT не авторизован"
@@ -505,6 +539,7 @@ object OnDeviceAutonomousRuntime {
         latestTurnCycle = TurnCycleReport(TurnCyclePhase.UNKNOWN, 0L, -1L, reason)
         controller?.requestAbort()
         controller = null
+        manualSeatSource.reset()
         screenArmed = false
         pendingTurnObservation = null
         lastStatus = AutonomousLoopResult(AutoLoopState.STOPPED, reason)

@@ -104,6 +104,15 @@ object OnDeviceCashLobbySelection {
             CashLobbySelectionPhase.REJECTED, CashLobbySelectionPhase.EXPIRED,
             CashLobbySelectionPhase.SCAN_EXHAUSTED)
 
+    /** Manual seating is never allowed to retire an ambiguous entry gesture. */
+    @Synchronized internal fun retireForManualSeat(): Boolean {
+        if (pending != null || pendingNavigation != null || pendingAutoContinuation ||
+            current.phase == CashLobbySelectionPhase.ENTRY_SUBMITTED ||
+            current.phase == CashLobbySelectionPhase.REJECTED) return false
+        reset("Оператор уже находится за подтверждённым столом")
+        return true
+    }
+
     /** One continuation for a lobby selection that actually opened a seat search. */
     @Synchronized fun consumeAutoContinuation(proof: ExternalTurnAttestation): Boolean {
         val origin = FrameStore.windowOrigin ?: return false

@@ -56,6 +56,7 @@ object OnDeviceOneWinPreSeatScanner {
     private var buyInVerifiedOnce = false
     private var lastVerifiedBuyIn: OneWinBuyInDialogReading? = null
     private var confirmedSeatedWindow: Long? = null
+    private var manuallySeated = false
     private val postBuyInHero = OneWinBottomHeroAfterBuyInAgreement()
     private var blindWaitCheckPending = false
     private var blindWaitClickSent = false
@@ -75,6 +76,35 @@ object OnDeviceOneWinPreSeatScanner {
             origin.windowGeneration == confirmedSeatedWindow &&
             FrameStore.captureEpoch == epoch &&
             FrameStore.isCapturing
+    @Synchronized internal fun verifiedManualSeatedIn(origin: WindowOriginAssessment): Boolean =
+        manuallySeated && verifiedSeatedIn(origin)
+
+    /** Existing session only: do not start a seat or buy-in gesture here. */
+    @Synchronized internal fun acceptManualSeat(
+        context: Context, origin: WindowOriginAssessment, obs: AutonomousObservation,
+        panel: OneWinRecordedUiSnapshot?, stack: Long?, now: Long
+    ): Boolean {
+        if (status.phase != OneWinPreSeatPhase.OFF || inFlight ||
+            pendingSeatTap != null || pendingBuyInTap != null ||
+            OperatorStopStore.isStopped(context) || CaptureObservationMode.isSpectator() ||
+            !FrameStore.isCapturing || FrameStore.captureEpoch != obs.view.captureEpoch ||
+            !LiveGamePermissionGate.permitsVirtualChipActions(obs.foregroundPackage,obs.view.captureEpoch) ||
+            OnDeviceLiveActionControl.guard.hasUnconfirmedAction() ||
+            !origin.safeForLocalDiagnostics ||
+            origin.observedPackage != obs.foregroundPackage ||
+            origin.captureEpoch != obs.view.captureEpoch ||
+            origin.windowGeneration != obs.windowGeneration ||
+            !ManualSeatedProof.matches(obs,panel,stack,now)) return false
+        stop("Ручная посадка: новый подтверждённый контекст")
+        observedPackage = obs.foregroundPackage
+        epoch = obs.view.captureEpoch
+        confirmedSeatedWindow = obs.windowGeneration
+        manuallySeated = true
+        status = OneWinPreSeatDiagnostic(OneWinPreSeatPhase.SEATED,
+            "Ручная посадка подтверждена: карты HERO, стек и две согласованные панели хода")
+        return true
+    }
+
     @Synchronized fun verifiedSeatingSerial(origin: WindowOriginAssessment): Long? =
         session.takeIf { verifiedSeatedIn(origin) }
     @Synchronized fun active(): Boolean =
@@ -107,6 +137,7 @@ object OnDeviceOneWinPreSeatScanner {
         buyInVerifiedOnce = false
         lastVerifiedBuyIn = null
         confirmedSeatedWindow = null
+        manuallySeated = false
         postBuyInHero.reset()
         blindWaitCheckPending = false
         blindWaitClickSent = false
