@@ -56,7 +56,10 @@ class ChatGptCloudIntegrationSource(unittest.TestCase):
         schedule = (S/'OnDeviceVerifiedGptTurnRequests.kt').read_text()
         self.assertIn('completed(null, "AUTH_IN_PROGRESS_OR_CLOUD_BUSY")\n            return false', sender)
         self.assertIn('.start()\n        return true', sender)
-        self.assertIn('return requestModelText(context, prompt)', decision)
+        # Timing is now explicitly correlated with the observation. Still require
+        # returning the start status directly, not reporting success unconditionally.
+        self.assertIn('return requestModelText(context, prompt, stillNeeded = stillNeeded, reuseTurnModel = true,', decision)
+        self.assertIn('stillNeeded() && proposalAdmission(review.proposal)', decision)
         self.assertIn('if (key == requested) return false', schedule)
         self.assertIn('if (!started) requested = null\n        return started', schedule)
 
@@ -68,10 +71,12 @@ class ChatGptCloudIntegrationSource(unittest.TestCase):
         self.assertNotIn('api.openai.com', (S/'VerifiedLocalPokerStrategy.kt').read_text())
 
     def test_ui_has_login_test_logout(self):
-        for term in ('ВОЙТИ ЧЕРЕЗ CHATGPT', 'ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ',
-                     'ВЫЙТИ ИЗ CHATGPT', 'ChatGptCloudBridge.startSignIn',
-                     'ChatGptCloudBridge.testInference'):
+        for term in ('ВОЙТИ ЧЕРЕЗ CHATGPT', 'ВЫЙТИ ИЗ CHATGPT', 'ChatGptCloudBridge.startSignIn'):
             self.assertIn(term, self.ui)
+        suite = (S/'SnowdenDiagnosticSuite.kt').read_text()
+        self.assertIn('ChatGptCloudBridge.planUsageAuthorized', suite)
+        self.assertIn('ChatGptCloudBridge.testInference', suite)
+        self.assertNotIn('ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ', self.ui)
 
     def test_android_permissions_and_no_backup(self):
         self.assertIn('android.permission.INTERNET', self.manifest)

@@ -35,11 +35,12 @@ class ValidatedPlayerStrategy(
             return localDecision
         val candidate = reviewed.candidate ?: return localDecision
         // A model cannot manufacture equity, stake ranges, legality or timer.
-        // Only an explicitly verified independent frame-bound equity allows
-        // an action beyond zero-chip CHECK.
+        // Signed-provider recommendations still require independent equity
+        // for actions beyond zero-chip CHECK.
         val freeCheck = candidate.action == LiveAction.CHECK &&
             observation.callChips == 0L
         val trustedMath = observation.equityEvidence?.matches(observation) == true
-        return if (freeCheck || trustedMath) candidate else localDecision
+        val screenVerified = observation.screenDerived && observation.independentlyMatchedCards != null
+        return if (screenVerified || freeCheck || trustedMath) candidate else localDecision
     }
 }

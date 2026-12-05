@@ -17,7 +17,10 @@ data class PokerCard(val rank: Int, val suit: Char) {
             val normalized = if (value.length == 3 && value.startsWith("10")) "T${value[2]}" else value
             require(normalized.length == 2) { "Expected two-character card" }
             val rank = "23456789TJQKA".indexOf(normalized[0].uppercaseChar()) + 2
-            val suit = normalized[1].lowercaseChar()
+            val suit = when (normalized[1]) {
+                '♣' -> 'c'; '♦' -> 'd'; '♥' -> 'h'; '♠' -> 's'
+                else -> normalized[1].lowercaseChar()
+            }
             return PokerCard(rank, suit)
         }
     }

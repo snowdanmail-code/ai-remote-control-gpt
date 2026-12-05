@@ -24,7 +24,9 @@ data class OneWinRecordedTableUiReading(
     val panel: OneWinRecordedTablePanel,
     val actions: List<OneWinRecordedActionLabel> = emptyList(),
     val proposedStakeCents: Long? = null,
-    val evidence: String = ""
+    val evidence: String = "",
+    val confirmationBox: NormalizedTextBox? = null,
+    val wagerBasis: WagerDisplayBasis = WagerDisplayBasis.UNSPECIFIED
 ) {
     // Deliberately no gesture / transaction authority.
     val authorizesGesture: Boolean get() = false
@@ -34,23 +36,12 @@ object OneWinRecordedCashTableUi {
     // The right column of the original screenshot is the raise editor,
     // not a fourth seat or a second action strip.
     private val spaces = Regex("""\s+""")
-    private val amount = Regex("""(?iu)(\d{1,5}(?:[.,]\d{1,2})?)\s*\$""")
+    private val confirmLabel = Regex("""(?iu)^подтвердить\s*[:=]?\s*""")
     private fun clean(raw: String) = raw.lowercase().trim().replace(spaces, " ")
 
-    fun moneyToCents(raw: String): Long? {
-        if (!Regex("""\d{1,5}(?:[.,]\d{1,2})?""").matches(raw)) return null
-        val split = raw.replace(',', '.').split('.')
-        val whole = split[0].toLongOrNull() ?: return null
-        val cents = when (split.getOrNull(1)?.length) {
-            null -> 0L
-            1 -> split[1].toLongOrNull()?.times(10L)
-            2 -> split[1].toLongOrNull()
-            else -> null
-        } ?: return null
-        return (whole * 100L + cents).takeIf { it in 1L..9_999_999L }
-    }
     private fun amountAfter(label: String): Long? =
-        amount.find(label)?.groupValues?.get(1)?.let(::moneyToCents)
+        ScreenWager.displayedAmount(confirmLabel.replaceFirst(clean(label), ""))
+            ?.takeIf { it > 0L }
 
     private fun lane(raw: String): Pair<OneWinRecordedAction, Long?>? {
         val s = clean(raw)
@@ -60,9 +51,9 @@ object OneWinRecordedCashTableUi {
             s in setOf("ставка", "bet") -> OneWinRecordedAction.BET to null
             s in setOf("рейз", "raise") -> OneWinRecordedAction.RAISE to null
             s == "колл" || s == "call" -> OneWinRecordedAction.CALL to null
-            Regex("""(?iu)^(колл|call)\s*\d{1,5}(?:[.,]\d{1,2})?\s*\$$""")
-                .matches(s) -> OneWinRecordedAction.CALL to amountAfter(s)
-            else -> null
+            else -> VirtualChipDisplayParser.parseLabel(s)
+                ?.takeIf { it.kind == NumericCandidateKind.CALL_AMOUNT && it.hundredths > 0L }
+                ?.let { OneWinRecordedAction.CALL to it.hundredths }
         }
     }
 
@@ -71,16 +62,18 @@ object OneWinRecordedCashTableUi {
             it.box.centerX() in 20..990 &&
             it.text.length in 1..65 }
 
-    private fun observedBetEditor(lines: List<PositionedOcrLine>): Long? {
+    private fun observedBetEditor(lines: List<PositionedOcrLine>): Triple<Long, NormalizedTextBox, WagerDisplayBasis>? {
         val controls = bottom(lines)
         fun has(word: String, from: Int, to: Int) = controls.any {
-            clean(it.text) == word && it.box.centerX() in from..to
+            clean(it.text).trimEnd('.') == word && it.box.centerX() in from..to
         }
         if (!has("мин", 30, 180) || !has("1/2", 150, 350) ||
             !has("банк", 320, 530) || !has("макс", 490, 690)) return null
         val confirm = controls.filter {
-            clean(it.text).startsWith("подтвердить") &&
-                it.box.centerX() in 665..990
+            val label = clean(it.text)
+            val hasConfirmLabel = confirmLabel.containsMatchIn(label) &&
+                (confirmLabel.matches(label) || amountAfter(label) != null)
+            hasConfirmLabel && it.box.centerX() in 665..990
         }.singleOrNull() ?: return null
         // Tesseract may place "Подтвердить" and "0.08 $" in separate lines.
         val inside = controls.filter {
@@ -88,18 +81,24 @@ object OneWinRecordedCashTableUi {
                 kotlin.math.abs(it.box.centerY() - confirm.box.centerY()) <= 48
         }
         val numbers = inside.mapNotNull { amountAfter(it.text) }.distinct()
-        return numbers.singleOrNull()
+        val bases = inside.map { ScreenWager.basis(confirmLabel.replaceFirst(clean(it.text), "")) }
+            .filter { it != WagerDisplayBasis.UNSPECIFIED }.distinct()
+        if (bases.size > 1) return null
+        return numbers.singleOrNull()?.let {
+            Triple(it, confirm.box, bases.singleOrNull() ?: WagerDisplayBasis.UNSPECIFIED)
+        }
     }
 
     fun read(lines: List<PositionedOcrLine>): OneWinRecordedTableUiReading {
         if (lines.size !in 3..150) return OneWinRecordedTableUiReading(
             OneWinRecordedTablePanel.UNKNOWN, evidence = "Нет достоверных строк OCR")
         val controls = bottom(lines)
-        val editorAmount = observedBetEditor(lines)
-        if (editorAmount != null) return OneWinRecordedTableUiReading(
+        val editor = observedBetEditor(lines)
+        if (editor != null) return OneWinRecordedTableUiReading(
             OneWinRecordedTablePanel.BET_SIZE_EDITOR,
-            proposedStakeCents = editorAmount,
-            evidence = "Мин / 1/2 / Банк / Макс / Подтвердить")
+            proposedStakeCents = editor.first,
+            evidence = "Мин / 1/2 / Банк / Макс / Подтвердить",
+            confirmationBox = editor.second, wagerBasis = editor.third)
         // A partly recognized bet editor must NOT be mistaken for legal turn
         // actions (for example, its "Банк" and "Мин" are not bets).
         if (controls.any { clean(it.text).startsWith("подтвердить") ||
@@ -155,6 +154,12 @@ class OneWinRecordedTableUiConsistency(private val maxGapMs: Long = 5_000L) {
     private var previous: OneWinRecordedTableUiReading? = null
     fun reset() { last = null; previous = null }
 
+    private fun sameConfirmationArea(a: NormalizedTextBox?, b: NormalizedTextBox?): Boolean {
+        if (a == null || b == null) return a == b
+        return kotlin.math.abs(a.centerX() - b.centerX()) <= 10 &&
+            kotlin.math.abs(a.centerY() - b.centerY()) <= 10
+    }
+
     @Synchronized fun observe(ticket: OcrFrameTicket,
                               reading: OneWinRecordedTableUiReading):
         OneWinRecordedTableUiReading {
@@ -171,7 +176,9 @@ class OneWinRecordedTableUiConsistency(private val maxGapMs: Long = 5_000L) {
             reading.panel == q.panel &&
             reading.actions.map { it.action to it.amountCents } ==
                 q.actions.map { it.action to it.amountCents } &&
-            reading.proposedStakeCents == q.proposedStakeCents
+            reading.proposedStakeCents == q.proposedStakeCents &&
+            reading.wagerBasis == q.wagerBasis &&
+            sameConfirmationArea(reading.confirmationBox, q.confirmationBox)
         last = ticket
         previous = reading
         return if (stable) reading else OneWinRecordedTableUiReading(

@@ -25,7 +25,12 @@ class VerifiedLocalStrategySourceTests(unittest.TestCase):
             self.assertIn(expected, self.strategy)
 
     def test_equity_not_guessed_from_unverified_cards(self):
-        self.assertIn('externallyVerified && independentSampleCount >= (if (exactEnumeration) 1 else 200)', self.strategy)
+        # Model estimates require verified INPUTS, not attested hidden cards.
+        self.assertIn('modelInputs.matches(observation)', self.strategy)
+        self.assertIn('else externallyVerified)', self.strategy)
+        self.assertIn('independentSampleCount >= (if (exactEnumeration) 1 else 200)', self.strategy)
+        self.assertIn('cards == VerifiedDecisionCards(hole, board)', self.strategy)
+        self.assertIn('potChips == observation.potChips', self.strategy)
         self.assertIn('if (equity == null)', self.strategy)
 
     def test_bet_bounds_required(self):
@@ -35,7 +40,9 @@ class VerifiedLocalStrategySourceTests(unittest.TestCase):
     def test_gpt_only_strategy_installed_without_auto_arming(self):
         self.assertIn('ensureGptOnlyStrategy()', self.activity)
         self.assertIn('strategy = ValidatedPlayerStrategy(', self.runtime)
-        self.assertIn('local = AutonomousStrategy { null }', self.runtime)
+        self.assertIn('local = DeadlineConservativeFallback(', self.runtime)
+        self.assertIn('LiveGamePermissionGate.permitsVirtualChipActions(', self.runtime)
+        self.assertIn('remaining !in 1_600L..3_000L', self.strategy)
         router = (SRC / 'ValidatedPlayerStrategy.kt').read_text()
         self.assertIn('return localDecision', router)
         self.assertIn('PlayerModelDecisionGuard.inspect', router)
@@ -44,9 +51,12 @@ class VerifiedLocalStrategySourceTests(unittest.TestCase):
 
     def test_gpt_auto_blocks_missing_source_without_starting_local_check(self):
         start = self.runtime.split('fun startIfAuthorized(', 1)[1].split('fun ', 1)[0]
-        no_source = start.split('if (identityBinding == null) {', 1)[1].split('}', 1)[0]
-        self.assertIn('AutoLoopState.BLOCKED_CONTEXT', no_source)
-        self.assertIn('return false', no_source)
+        self.assertIn('identityBinding == null &&', start)
+        self.assertIn('OnDeviceOneWinPreSeatScanner.verifiedSeatedIn', start)
+        self.assertIn('OnDeviceRealFrameRegions.configured()', start)
+        self.assertIn('!screen && (route == TrustedPlayerInputRoute.NONE || identityBinding == null)', start)
+        self.assertIn('AutoLoopState.BLOCKED_CONTEXT', start)
+        self.assertIn('return false', start)
         self.assertNotIn('LocalPlayerCheckPilot.start(', start)
 
     def test_missing_verified_observation_not_promoted(self):

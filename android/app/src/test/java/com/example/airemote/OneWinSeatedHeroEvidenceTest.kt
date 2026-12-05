@@ -44,6 +44,17 @@ class OneWinSeatedHeroEvidenceTest {
             true, false, afterBuyInCompletedAtMs = okAt))
     }
 
+    @Test fun manualConfirmationCannotReuseCardsFromBeforeTheLastVisibleDialog() {
+        val gate = OneWinBottomHeroAfterBuyInAgreement()
+        val lastDialogAt = 1_000L
+        assertFalse(gate.observe(observation(1, 1_300L, cardTime = 900L), 1_400L,
+            true, false, afterBuyInCompletedAtMs = lastDialogAt))
+        assertFalse(gate.observe(observation(2, 2_900L), 3_000L,
+            true, false, afterBuyInCompletedAtMs = lastDialogAt))
+        assertTrue(gate.observe(observation(3, 4_500L), 4_600L,
+            true, false, afterBuyInCompletedAtMs = lastDialogAt))
+    }
+
     @Test fun windowChangeOrDifferentCardsResetAgreement() {
         val gate = OneWinBottomHeroAfterBuyInAgreement()
         assertFalse(gate.observe(observation(1,1_000L), 1_100L, true, false))

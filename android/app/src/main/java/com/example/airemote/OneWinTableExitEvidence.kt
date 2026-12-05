@@ -7,6 +7,37 @@ package com.example.airemote
  */
 enum class OneWinSeatPresence { OCCUPIED, EMPTY }
 
+/** Read-only fusion. An unreadable stack is not a vacancy; conflicting evidence stays unknown. */
+object OneWinSeatPresencePolicy {
+    fun classify(positiveStack: Boolean, zeroStackWithName: Boolean,
+                 emptyText: Boolean, vacancyArrow: Boolean): OneWinSeatPresence? {
+        val occupied = positiveStack || zeroStackWithName
+        val empty = emptyText || vacancyArrow
+        return when {
+            occupied && !empty -> OneWinSeatPresence.OCCUPIED
+            empty && !occupied -> OneWinSeatPresence.EMPTY
+            else -> null
+        }
+    }
+
+    /** Associate a recognized arrow with a unique measured seat. Coordinates are read-only. */
+    fun matchVacancySeats(markers: List<OneWinVacantSeatMarker>,
+                          actionBoxes: Map<Int, NormalizedTextBox>): Set<Int> {
+        if (actionBoxes.size != 6 || actionBoxes.values.any { !it.valid() }) return emptySet()
+        val assigned = mutableListOf<Int>()
+        for (marker in markers) {
+            if (OneWinVacantSeatGeometry.slotFor(marker) == null) continue
+            val box = marker.bounds
+            val matches = actionBoxes.filterValues {
+                kotlin.math.abs(it.centerX() - box.centerX()) <= 125 &&
+                    kotlin.math.abs(it.centerY() - box.centerY()) <= 135
+            }.keys
+            matches.singleOrNull()?.let { assigned.add(it) }
+        }
+        return assigned.groupingBy { it }.eachCount().filterValues { it == 1 }.keys
+    }
+}
+
 data class OneWinExitSeatObservation(
     val packageName: String,
     val epoch: Long,
@@ -24,6 +55,89 @@ data class OneWinExitSeatObservation(
         expectedSeats in 2..10 && seats.size == expectedSeats && heroSeat in seats &&
         seats[heroSeat] == OneWinSeatPresence.OCCUPIED &&
         seats.keys.all { it in 0..9 }
+}
+
+/**
+ * Screen-only evidence for non-wager navigation. A missing card, an auto-fold,
+ * a single "show cards" button or a quiet action strip is NOT completion.
+ * The recording shows "Победитель" + "Открыть карты", or the two separate
+ * result controls "Скрыть карты при выигрыше" and "Открыть карты".
+ */
+object OneWinScreenRoundEndCue {
+    fun positive(lines: List<PositionedOcrLine>): Boolean {
+        val valid = lines.filter { it.box.valid() }
+        fun norm(s: String) = s.trim().lowercase().replace(Regex("""\s+"""), " ")
+        val lower = valid.filter { it.box.centerY() in 900..995 }
+        val open = lower.any { norm(it.text) in setOf("открыть карты", "show cards") }
+        val hide = lower.any { norm(it.text) in setOf("скрыть карты при выигрыше", "hide winning cards") }
+        val winner = valid.any { it.box.centerY() in 150..880 &&
+            norm(it.text) in setOf("победитель", "winner") }
+        val conflicting = lower.any { line ->
+            val s = norm(line.text)
+            s in setOf("фолд", "чек", "колл", "рейз", "ставка", "fold", "check", "call", "raise", "bet",
+                "мин", "макс", "1/2") ||
+                s.startsWith("подтвердить") || s.startsWith("колл ") ||
+                s.contains("уравнять любую") || s.contains("уравнять все ставки")
+        }
+        return open && (hide || winner) && !conflicting
+    }
+}
+
+/** Separate screen-only exit proof. It NEVER creates a HandStateSnapshot or a wager. */
+class OneWinScreenExitEvidenceGate {
+    private var first: OneWinExitSeatObservation? = null
+    private var previous: OneWinExitSeatObservation? = null
+    private var count = 0
+    private var endHand: String? = null
+    private var endFrame: Long = -1L
+    private var endAt: Long = -1L
+    private var approved: OneWinExitSeatObservation? = null
+
+    @Synchronized fun reset() {
+        first = null; previous = null; count = 0
+        endHand = null; endFrame = -1L; endAt = -1L; approved = null
+    }
+
+    @Synchronized fun inspect(sample: OneWinExitSeatObservation?, hand: String?,
+                              endCue: Boolean, nowMs: Long, stopped: Boolean,
+                              actionPending: Boolean): Boolean {
+        approved = null
+        if (sample == null || !sample.complete() || sample.occupied !in 1..3 ||
+            stopped || actionPending || hand.isNullOrBlank() ||
+            nowMs - sample.atMs !in 0L..1_500L) { reset(); return false }
+        val p = previous
+        val same = p != null && p.packageName == sample.packageName &&
+            p.epoch == sample.epoch && p.window == sample.window && p.heroSeat == sample.heroSeat &&
+            p.seats == sample.seats && sample.frameSequence > p.frameSequence &&
+            sample.atMs - p.atMs in 900L..4_000L
+        if (!same) {
+            reset()
+            first = sample
+        }
+        previous = sample
+        count++
+        val confirmedEnd = endCue && endHand == hand &&
+            sample.frameSequence > endFrame && sample.atMs - endAt in 250L..4_000L
+        if (endCue) {
+            endHand = hand
+            endFrame = sample.frameSequence
+            endAt = sample.atMs
+        } else {
+            endHand = null; endFrame = -1L; endAt = -1L
+        }
+        if (count >= 3 && sample.atMs - requireNotNull(first).atMs >= 2_400L && confirmedEnd) {
+            approved = sample
+            return true
+        }
+        return false
+    }
+
+    @Synchronized fun permitsCurrent(packageName: String, epoch: Long, window: Long,
+                                      frame: Long, nowMs: Long): Boolean {
+        val p = approved ?: return false
+        return p.packageName == packageName && p.epoch == epoch && p.window == window &&
+            p.frameSequence == frame && nowMs - p.atMs in 0L..1_500L
+    }
 }
 
 /** Require repeated exact occupancy, fresh source and VERIFIED non-playing stage. */

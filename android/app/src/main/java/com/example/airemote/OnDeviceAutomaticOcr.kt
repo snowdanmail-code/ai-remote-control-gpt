@@ -27,7 +27,8 @@ object OnDeviceAutomaticOcr {
 
     @Synchronized private fun acquire(epoch: Long, now: Long): Boolean {
         if (lastEpoch != epoch) { assembler.reset(); lastEpoch = epoch; lastStartedAt = -INTERVAL_MS }
-        if (inFlight || now < lastStartedAt || now - lastStartedAt < INTERVAL_MS) return false
+        val interval = if (OnDeviceAutonomousRuntime.screenModeActive()) 550L else INTERVAL_MS
+        if (inFlight || now < lastStartedAt || now - lastStartedAt < interval) return false
         inFlight = true
         lastStartedAt = now
         return true
@@ -47,6 +48,12 @@ object OnDeviceAutomaticOcr {
             OnDeviceTextRecognition.inspectStructured(frame.jpeg.copyOf()) { response ->
                 try {
                     val finishedAt = SystemClock.elapsedRealtime()
+                    val lines = response.getOrNull()?.lines.orEmpty()
+                    val handNumber = RecordedPokerScreenLayout.handId(lines)
+                    val fallbackProfile = if (!OnDeviceRealFrameRegions.configured() &&
+                        LiveGamePermissionGate.permitted() &&
+                        OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(expectedOrigin))
+                        RecordedPokerScreenLayout.calibrated(frame, ticket, lines) else null
                     // All mutations and final provenance checks serialize with STOP.
                     val published = FrameStore.commitOcrIfCurrent(ticket, finishedAt, {
                         !OperatorStopStore.isStopped(app) && rootStillMatches() &&
@@ -78,7 +85,8 @@ object OnDeviceAutomaticOcr {
                             val result = assembler.inspect(ticket, interpretation,
                                 stageHint, FrameStore.confirmedTurnVisual, finishedAt)
                             FrameStore.lastAutomaticOcr = result
-                            // Read-only, uncalibrated by default. Never authorizes an action.
+                            if (fallbackProfile != null && !OnDeviceRealFrameRegions.configured())
+                                OnDeviceRealFrameRegions.configure(fallbackProfile)
                             FrameStore.lastRealFrameRegions = OnDeviceRealFrameRegions.inspect(
                                 ticket, frame.width, frame.height, finishedAt,
                                 snapshot.lines, OperatorStopStore.isStopped(app))
@@ -112,7 +120,7 @@ object OnDeviceAutomaticOcr {
                             frame, ticket, finishedAt, regions, badges,
                             OperatorStopStore.isStopped(app))
                         val fusedAt = SystemClock.elapsedRealtime()
-                        FrameStore.commitOcrIfCurrent(ticket, fusedAt, {
+                        val fusedPublished = FrameStore.commitOcrIfCurrent(ticket, fusedAt, {
                             !OperatorStopStore.isStopped(app) && rootStillMatches() &&
                                 OcrFrameProvenance.check(ticket, FrameStore.latest,
                                     FrameStore.windowOrigin, FrameStore.captureEpoch,
@@ -120,6 +128,75 @@ object OnDeviceAutomaticOcr {
                                 fusedAt - ticket.capturedAtMs in 0L..1_500L
                         }) {
                             FrameStore.lastSeatRound = fused
+                            val actions = FrameStore.lastActionStrip?.takeIf {
+                                it.frameSequence == ticket.frameSequence &&
+                                    it.status == ActionStripStatus.STABLE_DIAGNOSTIC
+                            }?.stable?.map { it.action }?.toSet().orEmpty()
+                            OnDeviceOneWinVisualEffects.publishTurn(ticket, fusedAt, fused,
+                                FrameStore.confirmedTurnVisual, actions)
+                        }
+                        if (fusedPublished) {
+                            OnDeviceTurnTiming.ledger.ocr(ticket.captureEpoch, ticket.frameSequence,
+                                ticket.capturedAtMs, finishedAt)
+                            val profile = OnDeviceRealFrameRegions.activeProfile()
+                            val vacancies = if (profile != null &&
+                                OnDeviceOneWinTableAutoExit.status().phase == OneWinTableExitPhase.WATCHING &&
+                                OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(expectedOrigin))
+                                runCatching { OnDeviceOneWinTableAutoExit.vacancySeats(frame, profile) }.getOrDefault(emptySet())
+                                else emptySet()
+                            if (FrameStore.latest === frame && !OperatorStopStore.isStopped(app) &&
+                                LiveGamePermissionGate.permitted() &&
+                                OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(expectedOrigin))
+                                OnDeviceRoundReview.observeTable(ticket, handNumber, fused, lines)
+                            else OnDeviceRoundReview.clearTable()
+                            val pause = ScreenTablePause.detect(lines)
+                            val resultCue = OnDeviceOneWinTableAutoExit.status().phase == OneWinTableExitPhase.WATCHING &&
+                                (pause == null || pause == ScreenTablePause.BETWEEN_HANDS) &&
+                                OneWinScreenRoundEndCue.positive(lines) &&
+                                runCatching { OnDeviceOneWinTableAutoExit.resultPanelQuiet(frame) }.getOrDefault(false)
+                            if (FrameStore.latest === frame && !OperatorStopStore.isStopped(app)) {
+                                regions?.let { OnDeviceOneWinTableAutoExit.observeSeats(app, ticket, it,
+                                    SystemClock.elapsedRealtime(), frame, vacancies, handNumber, resultCue) }
+                            }
+                            val hero = OneWinPortraitHeroSeat.inferBottomSeat(profile)
+                            if (hero != null && !OperatorStopStore.isStopped(app) &&
+                                LiveGamePermissionGate.permitted() &&
+                                OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(expectedOrigin)) {
+                                val names = regions?.fields.orEmpty().filter { it.role == RealFieldRole.SEAT_NAME }
+                                    .mapNotNull { field -> field.seatIndex?.let { it to field.text } }.toMap()
+                                val board = frame.playerCardsAtCapture?.takeIf {
+                                    it.captureEpoch == ticket.captureEpoch &&
+                                        ticket.capturedAtMs - it.capturedAtMs in 0L..1_400L &&
+                                        it.minimumSimilarity >= .78 && it.hole.size == 2
+                                }?.community?.size
+                                val visible = fused?.takeIf { it.hasCurrentMeasurements }
+                                val contributions = visible?.seatContributionsMinor.orEmpty()
+                                val highest = contributions.values.maxOrNull()
+                                val actingSeat = regions?.fields.orEmpty().filter {
+                                    it.role == RealFieldRole.SEAT_TURN &&
+                                        it.text.trim().lowercase() in setOf("ход", "turn", "acting")
+                                }.singleOrNull()?.seatIndex
+                                val facingSeats = if (actingSeat != null) listOf(actingSeat)
+                                    else if (board in listOf(3, 4, 5))
+                                        visible?.seatCardBacks.orEmpty().filterValues { it }.keys
+                                    else emptyList()
+                                val added = if (highest == null) emptyMap() else
+                                    facingSeats.mapNotNull { seat ->
+                                        contributions[seat]?.takeIf { it < highest }?.let { seat to highest - it }
+                                    }.toMap()
+                                if (FrameStore.latest === frame)
+                                    OnDeviceScreenOpponentHistory.ledger.observe(ticket, handNumber, board, hero, names,
+                                        visible?.actionBadges.orEmpty(), added, vacancies)
+                            } else OnDeviceScreenOpponentHistory.ledger.clear()
+                            OnDeviceAuthorizedPlayerCycle.offerCapture(app, frame, ticket)
+                            OnDeviceAutonomousRuntime.acceptScreenTurn(app, frame, ticket, handNumber, pause)
+                        }
+                        if (fusedPublished && fused != null && !OperatorStopStore.isStopped(app)) {
+                            OnDeviceOneWinVisualEffects.observer.observe(
+                                OnDeviceLiveActionControl.guard.pendingCommandForEffect()?.id,
+                                ticket, fusedAt, fused, FrameStore.confirmedTurnVisual)?.let { effect ->
+                                OnDeviceAutonomousRuntime.acceptScreenEffect(app, ticket, effect, handNumber)
+                            }
                         }
                     }
                     if (!published) {
@@ -172,17 +249,6 @@ object OnDeviceAutomaticOcr {
                                 app.resources.displayMetrics.heightPixels)
                             if (visualTicket != null)
                                 LiveForegroundProbe.activeService()?.offerScopedVisualCheck(visualTicket)
-                        }
-                    }
-                    // Table exit is separate from wagering: the candidate occupancy
-                    // reading is useful only with full measured seat evidence
-                    // and an independently VERIFIED between-hands stage.
-                    if (published && response.isSuccess && !CaptureObservationMode.isSpectator() &&
-                        !OperatorStopStore.isStopped(app)) {
-                        FrameStore.lastRealFrameRegions?.takeIf {
-                            it.frameSequence == ticket.frameSequence
-                        }?.let {
-                            OnDeviceOneWinTableAutoExit.observeSeats(app, ticket, it, finishedAt)
                         }
                     }
                     // Bind a real capture frame to its asynchronous OCR result.

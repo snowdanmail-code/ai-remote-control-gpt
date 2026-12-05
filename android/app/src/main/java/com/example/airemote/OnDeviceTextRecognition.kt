@@ -16,7 +16,7 @@ data class LocalOcrSnapshot(val lines: List<PositionedOcrLine>, val durationMs: 
             lines.take(60).joinToString("\n") { it.text }.take(2300) +
             "\n\nТолько предварительные признаки, БЕЗ разрешения на игровые действия:" +
             "\nКнопки: " + (analysis.actions.joinToString { it.action.name }.ifBlank { "не установлены" }) +
-            "\nЧисла: " + (analysis.numbers.joinToString { "${it.kind.name}=${it.amount}" }.ifBlank { "не установлены" }) +
+            "\nЧисла: " + (analysis.numbers.joinToString { "${it.kind.name}=${it.displayAmount}" }.ifBlank { "не установлены" }) +
             "\nОтброшено: " + (analysis.rejected.joinToString("; ").take(450).ifBlank { "нет" })
     }
 }

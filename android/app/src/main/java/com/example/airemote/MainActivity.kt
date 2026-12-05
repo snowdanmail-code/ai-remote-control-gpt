@@ -20,20 +20,29 @@ import android.widget.*
 /** Phone-only operator console: read-only screen signal, local OCR and persistent STOP. */
 class MainActivity : Activity() {
     private val projectionRequest = 501
+    private val guidedProjectionRequest = 509
+    private val guidedAccessibilityRequest = 510
+    private data class LaunchTarget(val label: String, val pkg: String, val intent: Intent)
+    private enum class LaunchStep { ACCESSIBILITY, STOPPING_CAPTURE, CONSENT, STARTING_CAPTURE }
+    private data class GuidedLaunch(val target: LaunchTarget, val step: LaunchStep,
+                                    val deadline: Long = 0, val stopRevision: Long = 0)
+    private var guidedLaunch: GuidedLaunch? = null
     private val ocrConsensus = OcrDiagnosticConsensus()
     private val identityGuard = TableHandIdentityGuard()
     private val notificationRequest = 502
-    private val incidentExportRequest = 503
+    private val diagnosticsExportRequest = 508
     private val layoutImportRequest = 504
     private val spectatorExportRequest = 505
     private val engineeringExportRequest = 506
     private val playerEngineeringExportRequest = 507
     private lateinit var cloudStatus: TextView
+    private lateinit var snowdenCore: SnowdenCoreView
     private val cloudControls = mutableListOf<Button>()
     private val cloudHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var wasAuthorizing = false
     private val cloudUiTick = object : Runnable {
         override fun run() {
+            advanceGuidedLaunch()
             val authorizing = ChatGptCloudBridge.isAuthorizing()
             cloudControls.forEach { it.isEnabled = !ChatGptCloudBridge.isBusy() }
             if (::cloudStatus.isInitialized && (authorizing || wasAuthorizing))
@@ -47,12 +56,40 @@ class MainActivity : Activity() {
             }
             if (::preview.isInitialized && OperatorStopStore.isStopped(this@MainActivity))
                 preview.setImageDrawable(null)
-            if (::operatorLiveText.isInitialized) {
+            if (::operatorLiveText.isInitialized && operatorLiveText.isShown) {
                 val live = OnDeviceOperatorLiveTrace.snapshot(this@MainActivity, 8)
-                val message = live.overview + "\n\nПОСЛЕДНИЕ СОБЫТИЯ (новые сверху)\n" +
-                    live.recent.joinToString("\n")
+                val currentCards = FrameStore.cardConsensus.current(SystemClock.elapsedRealtime())
+                    ?.takeIf { FrameStore.isCapturing && it.captureEpoch == FrameStore.captureEpoch &&
+                        !CaptureObservationMode.isSpectator() &&
+                        !OperatorStopStore.isStopped(this@MainActivity) }
+                val cardsLine = if (currentCards == null) "Карты: ждём подтверждения"
+                    else "Карты: " + currentCards.hole.joinToString(" ", transform = VisibleCardOverlayText::readable) +
+                        " · Стол: " + (currentCards.community.takeIf { it.isNotEmpty() }
+                            ?.joinToString(" ", transform = VisibleCardOverlayText::readable) ?: "—")
+                val overview = live.overview + "\n" + cardsLine
+                if (operatorOverview.text != overview) operatorOverview.text = overview
+                val message = live.recent.joinToString("\n\n")
+                    .ifBlank { "События ещё не записаны." }
                 if (operatorLiveText.text.toString() != message)
                     operatorLiveText.text = message
+            }
+            if (::snowdenCore.isInitialized && snowdenCore.isShown) {
+                val stopped = OperatorStopStore.isStopped(this@MainActivity)
+                val modelReady = cloudStatus.text.contains("облачный ИИ разрешён")
+                val ready = when {
+                    FrameStore.isCapturing -> "Захват активен"
+                    !stopped -> "Сессия разрешена · захват выключен"
+                    modelReady -> "Можно начать учебную сессию"
+                    else -> "Для учебной сессии подключите ChatGPT"
+                }
+                if (readiness.text != ready) readiness.text = ready
+                snowdenCore.state = when {
+                    OperatorStopStore.isStopped(this@MainActivity) -> SnowdenCoreView.State.STOPPED
+                    ChatGptCloudBridge.isBusy() -> SnowdenCoreView.State.WORKING
+                    cloudStatus.text.toString().contains("облачный ИИ разрешён") ->
+                        SnowdenCoreView.State.READY
+                    else -> SnowdenCoreView.State.OFFLINE
+                }
             }
             wasAuthorizing = authorizing
             cloudHandler.postDelayed(this, 400)
@@ -60,6 +97,10 @@ class MainActivity : Activity() {
     }
     private lateinit var status: TextView
     private lateinit var operatorLiveText: TextView
+    private lateinit var operatorOverview: TextView
+    private lateinit var readiness: TextView
+    private lateinit var journalStatistics: TextView
+    private lateinit var journalChart: SnowdenTrainingChart
     private lateinit var result: TextView
     private lateinit var preview: ImageView
     private lateinit var qualitySpinner: Spinner
@@ -127,34 +168,18 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             visibility = android.view.View.GONE
         }
-        val primaryActions = setOf(
-            "ВОЙТИ ЧЕРЕЗ CHATGPT",
-            "ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ",
-            "АНАЛИЗ ИГРЫ В CHATGPT — ТЕСТ",
-            "НАЧАТЬ ЗАХВАТ ЭКРАНА",
-            "ВКЛЮЧИТЬ АВТОНОМНОГО ИИ-ИГРОКА (ПРОВЕРЕННЫЕ ХОДЫ)",
-            "1WIN — АВТОВЫБОР СТОЛА ПО ЛИМИТАМ",
-            "1WIN — ТОЛЬКО OCR СТОЛОВ (БЕЗ НАЖАТИЙ)",
-            "1WIN — РЕЗУЛЬТАТ OCR СТОЛОВ",
-            "1WIN — ОСТАНОВИТЬ OCR СТОЛОВ"
-        )
         fun label(text: String) {
             val target = if (text.startsWith("AI Remote Control v")) content else advanced
             target.addView(TextView(this).apply { this.text = text; textSize = 16f })
         }
         fun button(text: String, action: () -> Unit) {
-            val target = if (text in primaryActions) content else advanced
             val control = Button(this).apply { this.text = text; setOnClickListener { action() } }
-            if (text in setOf("ВОЙТИ ЧЕРЕЗ CHATGPT", "ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ", "СПРОСИТЬ ОБЛАЧНОГО ИИ — ТЕСТ",
-                "АНАЛИЗ ИГРЫ В CHATGPT — ТЕСТ")) cloudControls.add(control)
-            target.addView(control)
+            if (text == "ВОЙТИ ЧЕРЕЗ CHATGPT") cloudControls.add(control)
+            advanced.addView(control)
         }
         advanced.addView(arm, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         label("AI Remote Control v${packageManager.getPackageInfo(packageName, 0).versionName} — Android + ChatGPT")
-        label("Захват и OCR локально. Windows-сервер и его настройки удалены. " +
-            "Основная стратегия — ChatGPT; без подтверждённого ответа автоматический ход запрещён. Подключение ChatGPT проверяется через защищённую вкладку OpenAI. " +
-            "Исполнитель Android-касаний доступен после разрешения оператора, проверки игрового состояния и кнопок.")
         label("ОБЛАЧНЫЙ ИИ / CHATGPT")
         label("Вход на официальном сайте OpenAI во вкладке приложения: пароль и 2FA не передаются приложению. " +
             "Разрешение ChatGPT на работу модели запрашивается отдельно. " +
@@ -170,98 +195,48 @@ class MainActivity : Activity() {
                 cloudStatus.text = message
             }
         }
-        button("ПРОВЕРИТЬ СЕТЬ OPENAI (БЕЗ ВХОДА)") {
-            cloudStatus.text = "Проверяю DNS и HTTPS из приложения…"
-            ChatGptCloudBridge.diagnoseOpenAiNetwork { message ->
-                runOnUiThread { cloudStatus.text = message }
-            }
-        }
-        button("ПРОВЕРИТЬ ПОДКЛЮЧЕНИЕ ОБЛАЧНОГО ИИ") {
-            cloudStatus.text = "Проверяю модель и выполняю тестовый запрос…"
-            ChatGptCloudBridge.testInference(this@MainActivity) { message ->
-                runOnUiThread { cloudStatus.text = message }
-            }
-        }
-        button("ТЕСТ РЕШЕНИЯ CHATGPT НА УЧЕБНОЙ РАЗДАЧЕ") {
-            cloudStatus.text = "Отправляю учебную раздачу в ChatGPT…"
-            ChatGptCloudBridge.testDecisionContract(this@MainActivity) { message ->
-                runOnUiThread { cloudStatus.text = message }
-            }
-        }
-        button("АНАЛИЗ ИГРЫ В CHATGPT — ТЕСТ") {
-            // Only the operator can request the latest sanitized context.
-            // No live control or automatic inference uses this answer.
-            if (OperatorStopStore.isStopped(this@MainActivity)) {
-                cloudStatus.text = "STOP: сначала разрешите новую сессию"
-            } else if (!ChatGptCloudBridge.connected(this@MainActivity)) {
-                cloudStatus.text = "Нет проверенного доступа к модели; проверьте ChatGPT."
-            } else {
-                val packet = OnDevicePlayerContextBuffer.memory.latest()
-                val prompt = packet?.advisorPrompt(SystemClock.elapsedRealtime())
-                if (prompt == null || prompt.length > 1600) {
-                    cloudStatus.text = "Нет недавнего кадра. Включите захват и откройте стол."
-                } else {
-                    cloudStatus.text = "Передаю в ИИ структурированный контекст без скриншота…"
-                    ChatGptCloudBridge.askPrompt(this@MainActivity, prompt) { message ->
-                        runOnUiThread { cloudStatus.text = message }
-                    }
-                }
-            }
-        }
-        label("Тест общения: введи вопрос ИИ. Не отправляй пароли, личные данные или имена игроков.")
-        val cloudQuestion = EditText(this).apply {
-            hint = "Например: как оценить pot odds в Texas Hold'em?"
-            setText("Объясни в двух предложениях, как вычисляются pot odds в Texas Hold'em.")
-            filters = arrayOf(android.text.InputFilter.LengthFilter(1600))
-            advanced.addView(this)
-        }
-        button("СПРОСИТЬ ОБЛАЧНОГО ИИ — ТЕСТ") {
-            cloudStatus.text = "Ожидаю ответ облачной модели…"
-            ChatGptCloudBridge.askPrompt(this@MainActivity, cloudQuestion.text.toString()) { message ->
-                runOnUiThread { cloudStatus.text = message }
-            }
-        }
-        button("СОСТОЯНИЕ CHATGPT") {
-            cloudStatus.text = ChatGptCloudBridge.statusDetail(this@MainActivity)
-        }
         button("ВЫЙТИ ИЗ CHATGPT") {
             cloudStatus.text = "Отзываю сеанс…"
             ChatGptCloudBridge.signOut(this@MainActivity) { message ->
                 runOnUiThread { cloudStatus.text = message }
             }
         }
+        button("CHATGPT — ЛОКАЛЬНЫЙ ОТЛАДОЧНЫЙ ЖУРНАЛ") {
+            if (OnDeviceGptDebugJournal.enabled(this@MainActivity)) {
+                OnDeviceGptDebugJournal.setEnabled(this@MainActivity,false)
+                cloudStatus.text = "Отладочный журнал GPT выключен; локальные файлы очищены"
+            } else android.app.AlertDialog.Builder(this@MainActivity)
+                .setTitle("Включить локальный журнал GPT?")
+                .setMessage("Только игровой T043-промпт и структурированный JSON-ответ. " +
+                    "Файлы остаются в приватной памяти приложения; максимум 2 × 64 КБ. " +
+                    "Токены и сетевые заголовки не сохраняются. Некорректные ответы — только размер и хеш.")
+                .setNegativeButton("Отмена",null)
+                .setPositiveButton("Включить") { _, _ ->
+                    OnDeviceGptDebugJournal.setEnabled(this@MainActivity,true)
+                    cloudStatus.text = "Локальный журнал GPT включён"
+                }.show()
+        }
         label("Облачный ИИ подключается для испытаний и рекомендаций. " +
             "Реальные касания в 1win не разрешаются результатом тестового запроса.")
         status = TextView(this).apply { textSize = 16f; text = "Захват выключен"; content.addView(this) }
-        content.addView(TextView(this).apply {
-            text = "ЖИВОЙ ЖУРНАЛ ИИ · обновляется каждые 0,4 сек"
-            textSize = 15f
-            setTextColor(Color.rgb(33, 91, 145))
-            setPadding(0, 10, 0, 2)
-        })
         content.addView(Button(this).apply {
             text = if (OnDeviceOperatorLiveTrace.overlayEnabled(this@MainActivity))
-                "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
-            else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
+                "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ФАКТОВ"
+            else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ФАКТОВ"
             setOnClickListener {
                 val enabled = !OnDeviceOperatorLiveTrace.overlayEnabled(this@MainActivity)
                 OnDeviceOperatorLiveTrace.setOverlayEnabled(this@MainActivity, enabled)
-                text = if (enabled) "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
-                    else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
+                text = if (enabled) "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ФАКТОВ"
+                    else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ФАКТОВ"
             }
         })
         content.addView(Button(this).apply {
-            text = "T051 — ИСПЫТАТЬ ДЕЙСТВИЯ (БЕЗ 1WIN И СТАВОК)"
+            text = "Лабораторная диагностика · 3 теста"
             setOnClickListener {
-                startActivity(Intent(this@MainActivity, T051ActionLabActivity::class.java))
+                startActivity(Intent(this@MainActivity, T051ActionLabActivity::class.java)
+                    .putExtra("AUTO_LAB_BATCH", true)
+                    .putExtra("EXTENDED_DIAGNOSTICS", true))
             }
-        })
-        content.addView(TextView(this).apply {
-            text = "Тест сначала проверяет реальный контракт JSON-решения, " +
-                "затем один системный жест Android и подтверждение своей тестовой кнопки. " +
-                "Для запуска должны быть включены STOP и служба Accessibility, " +
-                "а захват экрана остановлен."
-            textSize = 13f
         })
         operatorLiveText = TextView(this).apply {
             textSize = 12f
@@ -271,7 +246,6 @@ class MainActivity : Activity() {
             text = "Ожидание событий. События и причины блокировок появятся здесь."
             content.addView(this)
         }
-        handStateText = TextView(this).apply { textSize = 15f; advanced.addView(this) }
         label("Режим по умолчанию — ИГРОК. Наблюдатель считывает только общие " +
             "карты и никогда не включает автоматические игровые касания.")
         button("ВЫБРАТЬ РЕЖИМ НАБЛЮДАТЕЛЯ (БЕЗ КАСАНИЙ)") {
@@ -280,6 +254,7 @@ class MainActivity : Activity() {
         button("ВЕРНУТЬ РЕЖИМ ИГРОКА (БЕЗ ИЗМЕНЕНИЯ СТРАТЕГИИ)") {
             selectCaptureRole(CaptureRole.PLAYER)
         }
+        handStateText = TextView(this).apply { textSize = 15f; advanced.addView(this) }
         refreshHandState()
         label("Фоновое OCR обрабатывает кадры захвата локально. Данные диагностики не подтверждают стол/раздачу и не разрешают касаний.")
         label("Калибровка: только из вручную размеченного кадра оригинального приложения. " +
@@ -301,20 +276,20 @@ class MainActivity : Activity() {
         // a bankroll screenshot or substituted by GPT.
         label("1WIN — КЭШ-ИГРЫ: ВЫБОР СТОЛА ПО ЗАДАННЫМ ЛИМИТАМ")
         val savedTableLimits = OneWinCashLobbyLimitsStore.read(this)
-        fun moneyInDollars(cents: Long): String =
+        fun displayChipAmount(cents: Long): String =
             "${cents / 100}.${(cents % 100).toString().padStart(2, '0')}"
         val maxBigBlindEntry = EditText(this).apply {
-            hint = "Максимальный большой блайнд, $"
+            hint = "Максимальный большой блайнд, фишки"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or
                 android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            savedTableLimits?.let { setText(moneyInDollars(it.maxBigBlindCents)) }
+            savedTableLimits?.let { setText(displayChipAmount(it.maxBigBlindCents)) }
         }
         advanced.addView(maxBigBlindEntry)
         val maxBuyinEntry = EditText(this).apply {
-            hint = "Максимальный бай-ин, $"
+            hint = "Максимальный бай-ин, фишки"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or
                 android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            savedTableLimits?.let { setText(moneyInDollars(it.maxBuyInCents)) }
+            savedTableLimits?.let { setText(displayChipAmount(it.maxBuyInCents)) }
         }
         advanced.addView(maxBuyinEntry)
         button("1WIN — СОХРАНИТЬ ЛИМИТЫ СТОЛОВ") {
@@ -323,15 +298,14 @@ class MainActivity : Activity() {
                 status.text = "Во время поиска стола или бай-ина лимиты нельзя изменять"
                 return@button
             }
-            val big = OneWinCashLobbyLimitsStore.parseDollars(maxBigBlindEntry.text.toString())
-            val buyin = OneWinCashLobbyLimitsStore.parseDollars(maxBuyinEntry.text.toString())
+            val big = OneWinCashLobbyLimitsStore.parseChipLimit(maxBigBlindEntry.text.toString())
+            val buyin = OneWinCashLobbyLimitsStore.parseChipLimit(maxBuyinEntry.text.toString())
             status.text = if (big != null && buyin != null &&
                 OneWinCashLobbyLimitsStore.save(this, big, buyin))
                 "Лимиты выбора столов сохранены. Большой блайнд не выше " +
-                    moneyInDollars(big) + " $, бай-ин не выше " + moneyInDollars(buyin) +
-                    " $. Автоматический минимальный бай-ин выполняется только " +
-                        "после включения посадки."
-            else "Неверные суммы. Укажите положительные доллары с точностью до центов."
+                    displayChipAmount(big) + " фиш., бай-ин не выше " + displayChipAmount(buyin) +
+                    " $. Выбор минимальной суммы доступен после включения посадки."
+            else "Неверные суммы. Укажите положительные суммы с точностью до сотых фишки."
         }
         button("1WIN — АВТОВЫБОР СТОЛА ПО ЛИМИТАМ") {
             val started = OnDeviceCashLobbySelection.start(this@MainActivity)
@@ -340,7 +314,8 @@ class MainActivity : Activity() {
                     "ИИ распознает русское меню, установит «Ставки по возрастанию», " +
                     "при необходимости пролистает таблицу (до 18 свайпов) и откроет " +
                     "подходящий стол в заданных лимитах. После посадки выбирает " +
-                        "только минимальный бай-ин и подтверждает «ОК» один раз."
+                        "минимальную сумму. Для автоматического подтверждения нужен " +
+                        "проверенный режим виртуальных фишек."
             else "Не удалось запустить выбор стола: нужны сохранённые лимиты, " +
                 "активный захват, ARM, разрешение касаний и отсутствие другого игрового действия."
         }
@@ -368,9 +343,9 @@ class MainActivity : Activity() {
                 "Пассивный OCR: ${OnDeviceCashLobbyReadOnlyProbe.summary()}. " +
                 (state.recommended?.let {
                     "Выбор: ${it.table.label}, занято ${it.table.occupiedSeats}/${it.table.totalSeats}; " +
-                    "блайнды ${moneyInDollars(it.table.smallBlindCents)} / ${moneyInDollars(it.table.bigBlindCents)} $, " +
-                    "вход ${moneyInDollars(it.table.minBuyInCents)}–${moneyInDollars(it.table.maxBuyInCents)} $, " +
-                    "разрешённый потолок бай-ина ${moneyInDollars(it.permittedBuyInCapCents)} $."
+                    "блайнды ${displayChipAmount(it.table.smallBlindCents)} / ${displayChipAmount(it.table.bigBlindCents)} фиш., " +
+                    "вход ${displayChipAmount(it.table.minBuyInCents)}–${displayChipAmount(it.table.maxBuyInCents)} фиш., " +
+                    "разрешённый потолок бай-ина ${displayChipAmount(it.permittedBuyInCapCents)} фиш."
                 } ?: "Подтверждённой рекомендации пока нет")
         }
         label("ТЗ №044 — ПОСАДКА ЗА СТОЛ. До посадки ищем ВСЕ " +
@@ -379,7 +354,8 @@ class MainActivity : Activity() {
             "Нижняя позиция пока не считается подтверждённым игроком. " +
             "После автоматического перехода из лобби ИИ выбирает стрелку. " +
             "Для условных фишек проверяет минимум, при необходимости нажимает " +
-            "«Мин», заново проверяет сумму и подтверждает «ОК» один раз. " +
+            "«Мин» и заново проверяет сумму. Автоматическое подтверждение " +
+            "доступно только после проверки режима виртуальных фишек. " +
             "Авто-ребай не включает.")
         button("1WIN — ПРОВЕРИТЬ СВОБОДНЫЕ МЕСТА И БАЙ-ИН") {
             val started = OnDeviceOneWinPreSeatScanner.start(this@MainActivity)
@@ -395,16 +371,18 @@ class MainActivity : Activity() {
             status.text = if (armed)
                 "Выбор места включён: после двух совпадающих кадров " +
                     "нажмём одну стрелку свободного места. После двух проверок " +
-                    "выберем минимальный бай-ин и подтвердим «ОК» один раз."
+                    "проверим минимальный бай-ин. Автоподтверждение заблокировано " +
+                    "до проверки режима виртуальных фишек."
             else "Выбор места не включён: проверьте STOP, разрешения, " +
                 "захват и то, что первое касание ещё не было отправлено."
         }
-        button("1WIN — АВТОМИНИМУМ И ОК В ОТКРЫТОМ БАЙ-ИНЕ") {
+        button("1WIN — ВЫБРАТЬ МИНИМУМ В ОКНЕ БАЙ-ИНА") {
             val enabled = OnDeviceOneWinPreSeatScanner.armMinimumBuyIn(this@MainActivity)
             status.text = if (enabled)
-                "Автоматический минимальный вход разрешён для этого окна: " +
+                "Выбор минимальной суммы включён для этого окна: " +
                     "если текущая сумма больше минимума — нажмём «Мин», " +
-                    "заново проверим сумму и нажмём «ОК» один раз."
+                    "заново проверим сумму. Автоподтверждение заблокировано " +
+                    "до проверки режима виртуальных фишек."
             else "Автоминимум не включён: сначала запустите диагностику " +
                 "и откройте «Бай-Ин»; проверьте STOP и разрешения."
         }
@@ -417,12 +395,12 @@ class MainActivity : Activity() {
                 "; навигация: " + step.gesture.name +
                 (buy?.let {
                     "; окно: " + it.status +
-                        "; блайнды: " + (it.smallBlindCents?.let(::moneyInDollars) ?: "?") +
-                        "/" + (it.bigBlindCents?.let(::moneyInDollars) ?: "?") + " $" +
-                        "; списание: " + (it.debitCents?.let(::moneyInDollars) ?: "?") + " $" +
-                        "; доступно: " + (it.availableCents?.let(::moneyInDollars) ?: "?") + " $" +
-                        "; мин: " + (it.minimumCents?.let(::moneyInDollars) ?: "?") + " $" +
-                        "; макс: " + (it.maximumCents?.let(::moneyInDollars) ?: "?") + " $" +
+                        "; блайнды: " + (it.smallBlindCents?.let(::displayChipAmount) ?: "?") +
+                        "/" + (it.bigBlindCents?.let(::displayChipAmount) ?: "?") + " фиш." +
+                        "; списание: " + (it.debitCents?.let(::displayChipAmount) ?: "?") + " фиш." +
+                        "; доступно: " + (it.availableCents?.let(::displayChipAmount) ?: "?") + " фиш." +
+                        "; мин: " + (it.minimumCents?.let(::displayChipAmount) ?: "?") + " фиш." +
+                        "; макс: " + (it.maximumCents?.let(::displayChipAmount) ?: "?") + " фиш." +
                         "; в лимитах: " + step.withinConfiguredLimits
                 } ?: "")
         }
@@ -555,6 +533,9 @@ class MainActivity : Activity() {
                 "Результаты только диагностические, не связаны с постоянным ID.\\n" +
                 observed.ifBlank { "Профили пока не собраны" } + "\n" + popup
         }
+        button("1WIN — ALL-IN, БАНКИ И ИСТОРИЯ РАЗДАЧ") {
+            status.text = OnDeviceRoundReview.summary(this)
+        }
         button("1WIN — РЕЖИМ СТОЛА И ПАНЕЛЬ СТАВКИ (ВИДЕО-ДИАГНОСТИКА)") {
             val ui = OnDeviceOneWinRecordedTableUi.current(SystemClock.elapsedRealtime())
             val visible = ui?.reading
@@ -564,10 +545,10 @@ class MainActivity : Activity() {
             else "Видео-распознавание: " + visible.panel +
                 "; кнопки: " + visible.actions.joinToString { it.action.name +
                     (it.amountCents?.let { amount ->
-                        " " + moneyInDollars(amount) + " $"
+                        " " + displayChipAmount(amount) + " фиш."
                     } ?: "") } +
                 "; предложенная ставка: " +
-                (visible.proposedStakeCents?.let { moneyInDollars(it) + " $" }
+                (visible.proposedStakeCents?.let { displayChipAmount(it) + " фиш." }
                     ?: "не показана") +
                 ". Только чтение экрана; касания не выполняются."
         }
@@ -672,16 +653,6 @@ class MainActivity : Activity() {
                     "Последняя историческая диагностика, НЕ разрешение на действия: " +
                     OnDeviceAutonomousRuntime.diagnostic()
         }
-        button("ИИ-ИГРОК — ДИАГНОСТИКА ГОТОВНОСТИ") {
-            if (CaptureObservationMode.isSpectator()) {
-                status.text = "Выбран наблюдатель. Для проверки игрока переключите режим " +
-                    "только после STOP и остановки захвата."
-            } else {
-                refreshHandState()
-                status.text = PlayerEngineeringReport.brief(this@MainActivity) +
-                    "\n" + PlayerVisionJournal.summary(this@MainActivity)
-            }
-        }
         button("ИИ-ИГРОК — ПОКАЗАТЬ ГОТОВУЮ КОМБИНАЦИЮ") {
             val now = SystemClock.elapsedRealtime()
             val previewCards = FrameStore.cardConsensus.current(now)
@@ -751,10 +722,8 @@ class MainActivity : Activity() {
                 startActivityForResult(intent, spectatorExportRequest)
             }
         }
-        label("AUTO: режим виртуальных фишек. Без внешнего подтверждения раздачи доступен только " +
-            "ограниченный бесплатный CHECK при точной кнопке Android и свежих картах. " +
-            "CALL, FOLD, BET, RAISE НЕ выполняются. " +
-            "Полный ИИ-игрок потребует подтверждённого источника игровых данных.")
+        label("AUTO: ChatGPT принимает решение после подтверждения посадки, " +
+            "карт, таймера и кнопок на свежих кадрах.")
         button("РАЗРЕШИТЬ КАСАНИЯ ДЛЯ ПОДТВЕРЖДЁННОГО ПРИЛОЖЕНИЯ") {
             requestAutomationAuthorization()
         }
@@ -770,12 +739,8 @@ class MainActivity : Activity() {
                 "Accessibility: ${LiveForegroundProbe.connected()}. " +
                 "Захват: ${FrameStore.isCapturing}. " +
                 "AUTO: ${OnDeviceAutonomousRuntime.status().state}. " +
+                OnDeviceAutonomousRuntime.status().explanation + " " +
                 OnDeviceAutonomousRuntime.readiness(this@MainActivity)
-        }
-        button("ПРОВЕРИТЬ ГОТОВНОСТЬ АВТО-РЕЖИМА") {
-            val state = OnDeviceAutonomousRuntime.status()
-            status.text = "AUTO: ${state.state} — ${state.explanation}. " +
-                "Готовность: ${OnDeviceAutonomousRuntime.readiness(this@MainActivity)}"
         }
         button("ВКЛЮЧИТЬ АВТОНОМНОГО ИИ-ИГРОКА (ПРОВЕРЕННЫЕ ХОДЫ)") {
             if (CaptureObservationMode.isSpectator()) {
@@ -786,19 +751,6 @@ class MainActivity : Activity() {
             status.text = if (enabled) {
                 OnDeviceAutonomousRuntime.status().explanation + " STOP доступен всегда."
             } else "AUTO заблокирован: ${OnDeviceAutonomousRuntime.readiness(this@MainActivity)}"
-        }
-        label("Диагностика ошибок: локальный журнал не содержит скриншотов, OCR-текст, имена игроков или ключи API.")
-        button("ПОКАЗАТЬ СОСТОЯНИЕ ЖУРНАЛА") {
-            status.text = OnDeviceIncidentRecorder.shortStatus()
-        }
-        button("ЭКСПОРТ ОТЧЁТА ОБ ОШИБКАХ (ВРУЧНУЮ)") {
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_TITLE, "incident-report-v2.14.41.json")
-            }
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, incidentExportRequest)
         }
         button("НАСТРОИТЬ СЛУЖБУ STOP И УПРАВЛЕНИЯ") {
             startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -835,17 +787,358 @@ class MainActivity : Activity() {
         result = TextView(this).apply { textSize = 15f; advanced.addView(this) }
         label("Во время наблюдения не открывайте пароли и платёжные данные. " +
             "При блокировке экрана захват может завершиться.")
-        val advancedToggle = Button(this).apply {
-            text = "НАСТРОЙКИ И ОТЧЁТ ▾"
-            setOnClickListener {
-                val show = advanced.visibility != android.view.View.VISIBLE
-                advanced.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
-                text = if (show) "СКРЫТЬ НАСТРОЙКИ ▴" else "НАСТРОЙКИ И ОТЧЁТ ▾"
+        content.addView(advanced)
+        applyOperatorConsoleTheme(root, stop, laboratoryCaption, content, advanced)
+        updateArmStatus()
+    }
+
+    // Operator console: single settings hierarchy; no obsolete duplicate controls.
+    private fun applyOperatorConsoleTheme(
+        root: LinearLayout, stop: Button, caption: TextView, content: LinearLayout,
+        advanced: LinearLayout
+    ) {
+        val ink = getColor(R.color.snowden_ink)
+        val muted = getColor(R.color.snowden_muted)
+        val surface = getColor(R.color.snowden_surface)
+        val accent = getColor(R.color.snowden_accent)
+        val background = getColor(R.color.snowden_night)
+        val border = getColor(R.color.snowden_border)
+        val appearance = getSharedPreferences("snowden_appearance", MODE_PRIVATE)
+        fun dp(n: Int) = (n * resources.displayMetrics.density + 0.5f).toInt()
+        fun shape(color: Int, radius: Int = 12) = android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+            if (color == surface) setStroke(dp(1), border)
+        }
+        fun styleButton(b: Button, color: Int = surface) {
+            b.isAllCaps = false
+            b.textSize = 14f
+            b.setTextColor(android.content.res.ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(muted, if (color == accent) background else ink)))
+            b.backgroundTintList = null
+            b.background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x33FFFFFF), shape(color), shape(Color.WHITE))
+            b.minHeight = dp(52)
+            b.minimumHeight = dp(52)
+            b.setPadding(dp(14), dp(10), dp(14), dp(10))
+            b.gravity = Gravity.CENTER
+            val lp = b.layoutParams
+            if (lp is LinearLayout.LayoutParams) {
+                lp.topMargin = dp(4)
+                lp.bottomMargin = dp(4)
+                b.layoutParams = lp
             }
         }
-        content.addView(advancedToggle)
-        content.addView(advanced)
-        updateArmStatus()
+        fun styleTree(v: android.view.View) {
+            when (v) {
+                is Button -> styleButton(v)
+                is EditText -> {
+                    v.setTextColor(ink)
+                    v.setHintTextColor(muted)
+                    v.background = shape(surface)
+                    v.setPadding(dp(14), dp(12), dp(14), dp(12))
+                }
+                is TextView -> {
+                    v.setTextColor(ink)
+                    v.setLineSpacing(dp(3).toFloat(), 1f)
+                }
+            }
+            if (v is ViewGroup) for (i in 0 until v.childCount) styleTree(v.getChildAt(i))
+        }
+        root.setBackgroundColor(background)
+        window.statusBarColor = background
+        window.navigationBarColor = background
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.setSystemBarsAppearance(0,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+        }
+        content.setPadding(dp(10), dp(12), dp(10), dp(22))
+        (content.parent as? ScrollView)?.isVerticalScrollBarEnabled = false
+        fun heading(text: String, size: Float = 24f) = TextView(this).apply {
+            this.text = text
+            textSize = size
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            setTextColor(ink)
+            setPadding(dp(2), dp(10), dp(2), dp(8))
+            isAccessibilityHeading = true
+        }
+        fun card(text: String = "") = TextView(this).apply {
+            this.text = text
+            textSize = 14f
+            this.background = shape(surface, 16)
+            setTextColor(muted)
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(dp(15), dp(12), dp(15), dp(12))
+        }
+        fun icon(button: Button, kind: SnowdenConsoleIcon.Kind, color: Int) {
+            val drawable = SnowdenConsoleIcon(kind, color).apply {
+                setBounds(0, 0, dp(19), dp(19))
+            }
+            button.setCompoundDrawablesRelative(drawable, null, null, null)
+            button.compoundDrawablePadding = dp(11)
+        }
+        styleTree(root)
+        caption.setTextColor(muted)
+        caption.textSize = 11f
+        caption.setPadding(dp(8), dp(5), dp(8), dp(5))
+        styleButton(stop, Color.rgb(166, 37, 48))
+        stop.text = "STOP  ·  Прекратить все действия"
+        stop.textSize = 16f
+        stop.setBackgroundResource(R.drawable.snowden_stop)
+        icon(stop, SnowdenConsoleIcon.Kind.STOP, Color.WHITE)
+        cloudStatus.background = shape(surface)
+        cloudStatus.setPadding(dp(14), dp(14), dp(14), dp(14))
+        operatorLiveText.background = shape(surface)
+        operatorLiveText.setTextColor(muted)
+        operatorLiveText.setPadding(dp(12), dp(12), dp(12), dp(12))
+        // Break the old long settings list into collapsible sections, without
+        // recreating any input or altering its state / callback.
+        val markers = linkedMapOf(
+            "ОБЛАЧНЫЙ ИИ / CHATGPT" to "ChatGPT",
+            "Режим по умолчанию" to "Захват и распознавание",
+            "1WIN — КЭШ-ИГРЫ:" to "Система и безопасность",
+            "ТЗ №044" to "Система и безопасность",
+            "1WIN — ВЫХОД," to "Система и безопасность",
+            "ТЗ №045" to "Память и данные",
+            "ИИ-ИГРОК — ПОКАЗАТЬ ГОТОВУЮ КОМБИНАЦИЮ" to "Память и данные",
+            "AUTO: режим" to "Система и безопасность",
+            "НАСТРОИТЬ СЛУЖБУ STOP" to "Система и безопасность",
+            "НАЧАТЬ ЗАХВАТ ЭКРАНА" to "Захват и распознавание"
+        )
+        val original = (0 until advanced.childCount).map { advanced.getChildAt(it) }
+        advanced.removeAllViews()
+        val sectionIcons = linkedMapOf(
+            "ChatGPT" to SnowdenConsoleIcon.Kind.MODEL,
+            "Захват и распознавание" to SnowdenConsoleIcon.Kind.CAPTURE,
+            "Память и данные" to SnowdenConsoleIcon.Kind.MEMORY,
+            "Система и безопасность" to SnowdenConsoleIcon.Kind.SHIELD,
+            "Внешний вид" to SnowdenConsoleIcon.Kind.APPEARANCE
+        )
+        val sectionBodies = linkedMapOf<String, LinearLayout>()
+        val sectionHeaders = linkedMapOf<String, Button>()
+        fun section(name: String): LinearLayout {
+            sectionBodies[name]?.let { return it }
+            val body = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = android.view.View.GONE
+                setPadding(dp(8), dp(4), dp(8), dp(12))
+                this.background = shape(getColor(R.color.snowden_inset))
+            }
+            val header = Button(this).apply { text = "$name  ▾" }
+            advanced.addView(header, LinearLayout.LayoutParams(-1, -2))
+            styleButton(header, surface)
+            icon(header, sectionIcons.getValue(name), accent)
+            header.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            advanced.addView(body, LinearLayout.LayoutParams(-1, -2))
+            sectionBodies[name] = body
+            sectionHeaders[name] = header
+            header.setOnClickListener {
+                val show = body.visibility != android.view.View.VISIBLE
+                sectionBodies.forEach { (key, other) ->
+                    val opened = show && key == name
+                    other.visibility = if (opened) android.view.View.VISIBLE else android.view.View.GONE
+                    sectionHeaders[key]?.text = if (opened) "$key  ▴" else "$key  ▾"
+                }
+            }
+            return body
+        }
+        sectionIcons.keys.forEach { section(it) }
+        section("Внешний вид").addView(android.widget.Switch(this).apply {
+            text = "Анимации интерфейса"
+            setTextColor(ink)
+            minHeight = dp(48)
+            isChecked = appearance.getBoolean("motion", true)
+            setOnCheckedChangeListener { _, enabled ->
+                appearance.edit().putBoolean("motion", enabled).apply()
+                snowdenCore.motionEnabled = enabled
+            }
+        })
+        var target = section("Система и безопасность")
+        for (child in original) {
+            val label = (child as? TextView)?.text?.toString().orEmpty()
+            val heading = markers.entries.firstOrNull { label.startsWith(it.key) }?.value
+            if (heading != null) target = section(heading)
+            // Shorten visible labels without modifying handlers or permissions.
+            if (child is Button && child !== arm) {
+                child.text = label.removePrefix("1WIN — ")
+                    .removePrefix("ИИ-ИГРОК — ")
+                    .removePrefix("НАБЛЮДАТЕЛЬ — ")
+                    .lowercase(java.util.Locale.forLanguageTag("ru"))
+                    .replaceFirstChar { it.titlecase(java.util.Locale.forLanguageTag("ru")) }
+                    .replace("chatgpt", "ChatGPT").replace("ocr", "OCR")
+                    .replace("json", "JSON").replace("stop", "STOP")
+                child.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            }
+            target.addView(child)
+        }
+
+        // Three distinct pages with the original controls retained in memory.
+        val dashboard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val journal = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val settings = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(heading("Настройки"))
+        }
+        val topViews = (0 until content.childCount).map { content.getChildAt(it) }
+        content.removeAllViews()
+        // Status remains visible on every page; a settings action must not
+        // report its result to a hidden TextView on another tab.
+        root.addView(status, 2, LinearLayout.LayoutParams(-1, -2))
+        status.textSize = 13f
+        status.maxLines = 2
+        status.ellipsize = android.text.TextUtils.TruncateAt.END
+        status.setOnClickListener {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Состояние")
+                .setMessage(status.text)
+                .setPositiveButton("Закрыть", null)
+                .show()
+        }
+        status.setPadding(dp(12), dp(6), dp(12), dp(6))
+        status.background = shape(getColor(R.color.snowden_inset))
+        status.setTextColor(muted)
+        val errorColor = getColor(R.color.snowden_error)
+        val errorPrefixes = listOf("Ошибка", "Не удалось", "Запрещено", "Захват не запущен")
+        status.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
+                val message = text ?: ""
+                val failure = errorPrefixes.any { message.startsWith(it, ignoreCase = true) }
+                status.setTextColor(if (failure) errorColor else muted)
+            }
+            override fun afterTextChanged(text: android.text.Editable?) = Unit
+        })
+        val diagnostics = topViews.filterIsInstance<Button>().first {
+            it.text.toString().startsWith("Лабораторная диагностика")
+        }
+        val version = topViews.filterIsInstance<TextView>().first {
+            it.text.toString().startsWith("AI Remote Control v")
+        }
+        val overlay = topViews.filterIsInstance<Button>().first {
+            it.text.contains("МИНИ-ЖУРНАЛ")
+        }
+        settings.addView(advanced)
+        version.textSize = 11f
+        version.setTextColor(muted)
+        version.setPadding(dp(4), dp(12), dp(4), 0)
+        settings.addView(version)
+
+        snowdenCore = SnowdenCoreView(this).apply {
+            motionEnabled = appearance.getBoolean("motion", true)
+        }
+        dashboard.addView(snowdenCore, LinearLayout.LayoutParams(-1, dp(210)))
+        dashboard.addView(heading("Подключение и готовность", 17f))
+        dashboard.addView(cloudStatus)
+        cloudStatus.textSize = 13f
+        readiness = card("Проверка готовности…")
+        dashboard.addView(readiness, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        val launch = Button(this).apply {
+            text = "Выбрать приложение и запустить"
+            setOnClickListener { chooseLaunchTarget() }
+        }
+        dashboard.addView(launch, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        styleButton(launch, accent)
+        launch.setBackgroundResource(R.drawable.snowden_training_button)
+        icon(launch, SnowdenConsoleIcon.Kind.PLAY, background)
+        val training = Button(this).apply {
+            text = "Начать учебную сессию"
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, SnowdenTrainingActivity::class.java))
+            }
+        }
+        dashboard.addView(training, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        styleButton(training, accent)
+        training.setBackgroundResource(R.drawable.snowden_training_button)
+        icon(training, SnowdenConsoleIcon.Kind.PLAY, background)
+        dashboard.addView(diagnostics, LinearLayout.LayoutParams(-1, -2))
+        diagnostics.text = "Запустить диагностику"
+        styleButton(diagnostics)
+        icon(diagnostics, SnowdenConsoleIcon.Kind.CAPTURE, accent)
+
+        journal.addView(heading("Журнал"))
+        journal.addView(heading("Состояние системы", 17f))
+        operatorOverview = card()
+        journal.addView(operatorOverview)
+        journal.addView(heading("Учебная статистика", 17f))
+        journalStatistics = card()
+        journal.addView(journalStatistics)
+        journalChart = SnowdenTrainingChart(this)
+        journal.addView(journalChart, LinearLayout.LayoutParams(-1, dp(100)).apply { topMargin = dp(6) })
+        val export = Button(this).apply {
+            text = "Экспорт отчёта (JSON)"
+            setOnClickListener { exportDiagnostics() }
+        }
+        journal.addView(export, LinearLayout.LayoutParams(-1, -2))
+        styleButton(export)
+        icon(export, SnowdenConsoleIcon.Kind.EXPORT, accent)
+        journal.addView(heading("События и причины остановок", 17f))
+        operatorLiveText.typeface = android.graphics.Typeface.DEFAULT
+        journal.addView(operatorLiveText)
+        journal.addView(overlay)
+        advanced.visibility = android.view.View.VISIBLE
+        val pages = listOf(dashboard, journal, settings)
+        pages.forEach { content.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(6), dp(6), dp(6), dp(4))
+            this.background = shape(getColor(R.color.snowden_inset), 18)
+        }
+        val navIcons = listOf(SnowdenConsoleIcon.Kind.HOME, SnowdenConsoleIcon.Kind.LOG,
+            SnowdenConsoleIcon.Kind.SETTINGS)
+        val navButtons = listOf("Главная", "Журнал", "Настройки").map { name ->
+            Button(this).apply {
+                text = name
+                nav.addView(this, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    leftMargin = dp(3); rightMargin = dp(3)
+                })
+            }
+        }
+        fun showPage(index: Int) {
+            pages.forEachIndexed { i, page ->
+                page.visibility = if (i == index) android.view.View.VISIBLE else android.view.View.GONE
+            }
+            navButtons.forEachIndexed { i, b ->
+                styleButton(b, if (i == index) accent else surface)
+                val navIcon = SnowdenConsoleIcon(navIcons[i], if (i == index) background else accent)
+                    .apply { setBounds(0, 0, dp(17), dp(17)) }
+                b.setCompoundDrawablesRelative(null, navIcon, null, null)
+                b.compoundDrawablePadding = dp(4)
+                b.textSize = 12f
+                b.setPadding(0, dp(6), 0, dp(6))
+                b.isSelected = i == index
+            }
+            (content.parent as? ScrollView)?.scrollTo(0, 0)
+            if (index == 1) {
+                val progress = getSharedPreferences("snowden_training", MODE_PRIVATE)
+                journalStatistics.text = "Раздачи  ${progress.getLong("hands", 0)}   ·   Баланс  ${progress.getLong("chips", 0)} фишек"
+                journalChart.balances = snowdenRecentBalances(progress)
+            }
+            val selected = pages[index]
+            selected.animate().cancel()
+            if (selected.isLaidOut && appearance.getBoolean("motion", true) &&
+                android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                selected.alpha = 0.78f
+                selected.animate().alpha(1f).setDuration(150L).start()
+            } else selected.alpha = 1f
+        }
+        navButtons.forEachIndexed { i, b -> b.setOnClickListener { showPage(i) } }
+        root.addView(nav, LinearLayout.LayoutParams(-1, -2))
+        showPage(0)
+    }
+
+    private fun exportDiagnostics() {
+        if (!SnowdenDiagnosticReport.file(this).baseFile.exists()) {
+            status.text = "Сначала запустите диагностику на главной."
+            return
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "snowden-diagnostics.json")
+        }, diagnosticsExportRequest)
     }
 
     /**
@@ -864,7 +1157,8 @@ class MainActivity : Activity() {
             "Режим проекта: только виртуальные фишки, без пополнений и вывода.\n" +
             "Разрешайте управление, только если выбран именно 1win и правила " +
             "этой платформы допускают автоматизацию.\n\n" +
-            "После включения STOP остаётся доступным. Разрешение не заменяет " +
+            "После запуска захвата начнётся поиск стола по сохранённым лимитам. " +
+            "STOP остаётся доступным. Разрешение не заменяет " +
             "проверку карт, хода, размера ставки и точной кнопки. " +
             "Если здесь не 1win, сначала откройте 1win и вернитесь сюда за 20 секунд."
         AlertDialog.Builder(this)
@@ -892,12 +1186,20 @@ class MainActivity : Activity() {
                     status.text = "Разрешение не выдано: $result. Откройте игру и повторите."
                 } else {
                     LiveGamePermissionGate.grantForVerifiedEnvironment(
-                        requireNotNull(recent.packageName), platformExplicitlyPermits = true)
-                    status.text = if (LiveGamePermissionGate.permitted())
-                        "Транспорт касаний разрешён для ${recent.packageName}. " +
-                            "Теперь включите AUTO после запуска захвата. " +
-                            "До подтверждения каждого хода касаний не будет."
-                    else "Разрешение не удалось включить"
+                        requireNotNull(recent.packageName), platformExplicitlyPermits = true,
+                        operatorConfirmedVirtualOnly = request.operatorConfirmedVirtualOnly,
+                        activeCaptureEpoch = FrameStore.captureEpoch.takeIf { FrameStore.isCapturing })
+                    status.text = if (!LiveGamePermissionGate.permitted()) {
+                        "Разрешение не удалось включить"
+                    } else if (OneWinCashLobbyLimitsStore.read(this) == null) {
+                        "Разрешение получено. Для поиска стола сохрани лимиты."
+                    } else if (!FrameStore.isCapturing) {
+                        "Разрешение получено. Запусти захват и открой лобби 1win."
+                    } else if (OnDeviceCashLobbySelection.start(this)) {
+                        "Поиск стола включён. Открой лобби 1win."
+                    } else {
+                        "Разрешение получено. Поиск стола пока недоступен."
+                    }
                 }
             }.show()
     }
@@ -1114,7 +1416,132 @@ class MainActivity : Activity() {
         } else "Не удалось сменить режим: STOP или захват активен."
     }
 
+    private fun chooseLaunchTarget() {
+        if (guidedLaunch != null) return
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        val targets = packageManager.queryIntentActivities(launcher, 0).mapNotNull { resolved ->
+            val activity = resolved.activityInfo ?: return@mapNotNull null
+            val pkg = activity.packageName
+            val label = resolved.loadLabel(packageManager).toString()
+            // The automatic table driver is built for the 1win UI.
+            if (pkg == packageName ||
+                !label.contains("1win", ignoreCase = true) && !pkg.contains("1win", ignoreCase = true))
+                return@mapNotNull null
+            LaunchTarget(label, pkg, Intent(launcher).setClassName(pkg, activity.name)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.distinctBy { it.pkg }.sortedBy { it.label.lowercase() }
+        if (targets.isEmpty()) {
+            status.text = "Не найдено установленное приложение 1win."
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Выбери приложение для игры")
+            .setItems(targets.map { "${it.label} · ${it.pkg}" }.toTypedArray()) { _, index ->
+                confirmGuidedLaunch(targets[index])
+            }.setNegativeButton("Отмена", null).show()
+    }
+
+    private fun confirmGuidedLaunch(target: LaunchTarget) {
+        val limits = OneWinCashLobbyLimitsStore.read(this)
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 0, 24, 0)
+        }
+        fun limitInput(hintText: String, cents: Long): EditText = EditText(this).apply {
+            hint = hintText
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText("${cents / 100}.${(cents % 100).toString().padStart(2, '0')}")
+            form.addView(this)
+        }
+        val blind = limitInput("Большой блайнд, максимум", limits?.maxBigBlindCents ?: 2L)
+        val buyIn = limitInput("Бай-ин, максимум", limits?.maxBuyInCents ?: 80L)
+        val dialog = AlertDialog.Builder(this).setTitle("Запуск · ${target.label}")
+            .setMessage("Подтверди, что выбранное приложение открыто для разрешённой автоматизации " +
+                "с условными фишками. Поиск стола начнётся в разделе «Кэш-Игры».")
+            .setView(form)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Запустить", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val maximumBlind = OneWinCashLobbyLimitsStore.parseChipLimit(blind.text.toString())
+                val maximumBuyIn = OneWinCashLobbyLimitsStore.parseChipLimit(buyIn.text.toString())
+                if (maximumBlind == null || maximumBuyIn == null ||
+                    !OneWinCashLobbyLimitsStore.save(this, maximumBlind, maximumBuyIn)) {
+                    buyIn.error = "Проверь оба лимита. Формат: 0.80"
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                if (!LiveForegroundProbe.connected()) {
+                    guidedLaunch = GuidedLaunch(target, LaunchStep.ACCESSIBILITY)
+                    status.text = "Включи службу AI Remote Control в специальных возможностях и вернись назад."
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                        guidedAccessibilityRequest)
+                } else prepareGuidedCapture(target)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun prepareGuidedCapture(target: LaunchTarget) {
+        // Replace the previous capture and revoke its target before arming a new session.
+        val stopped = OperatorStopStore.stop(this)
+        stopCapture()
+        if (!stopped || !CaptureObservationMode.select(CaptureRole.PLAYER,
+                FrameStore.isCapturing, OperatorStopStore.isStopped(this))) {
+            guidedLaunch = null
+            status.text = "Не удалось разрешить новую сессию."
+            return
+        }
+        updateArmStatus()
+        guidedLaunch = GuidedLaunch(target, LaunchStep.STOPPING_CAPTURE,
+            SystemClock.elapsedRealtime() + 8_000L, OperatorStopStore.revision())
+        status.text = "Подготовка новой сессии для ${target.label}"
+        advanceGuidedLaunch()
+    }
+
+    private fun advanceGuidedLaunch() {
+        val launch = guidedLaunch ?: return
+        if (launch.step != LaunchStep.STOPPING_CAPTURE && launch.step != LaunchStep.STARTING_CAPTURE) return
+        if (launch.stopRevision != OperatorStopStore.revision() || !LiveForegroundProbe.connected() ||
+            SystemClock.elapsedRealtime() >= launch.deadline ||
+            launch.step == LaunchStep.STARTING_CAPTURE && OperatorStopStore.isStopped(this)) {
+            guidedLaunch = null
+            stopCapture()
+            status.text = "Запуск прерван. Проверь службу управления и запусти сессию снова."
+            return
+        }
+        if (launch.step == LaunchStep.STOPPING_CAPTURE) {
+            if (!OnDeviceCaptureLifecycle.gate.mayRequestNewCapture()) return
+            if (!OperatorStopStore.armFromOperator(this, launch.stopRevision)) {
+                guidedLaunch = null
+                status.text = "Сессия остановлена или не разрешена."
+                return
+            }
+            updateArmStatus()
+            guidedLaunch = launch.copy(step = LaunchStep.CONSENT)
+            showCaptureDialog(guided = true)
+            return
+        }
+        if (!FrameStore.isCapturing) return
+        guidedLaunch = null
+        if (LiveGamePermissionGate.packageName() != launch.target.pkg) {
+            stopCapture()
+            status.text = "Разрешение для выбранного приложения истекло."
+            return
+        }
+        try {
+            startActivity(launch.target.intent)
+            status.text = "Открыто ${launch.target.label}. Для поиска стола нужен экран «Кэш-Игры»."
+        } catch (_: android.content.ActivityNotFoundException) {
+            stopCapture()
+            status.text = "Выбранное приложение больше недоступно."
+        }
+    }
+
     private fun requestCapture() {
+        if (guidedLaunch != null) return
         if (!OnDeviceCaptureLifecycle.gate.mayRequestNewCapture()) {
             status.text = "Новый захват недоступен: завершите предыдущую сессию"
             return
@@ -1126,15 +1553,34 @@ class MainActivity : Activity() {
         } else showCaptureDialog()
     }
 
-    private fun showCaptureDialog() {
+    private fun showCaptureDialog(guided: Boolean = false) {
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val intent = if (guided && Build.VERSION.SDK_INT >= 34)
+            manager.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+        else manager.createScreenCaptureIntent()
         @Suppress("DEPRECATION")
-        startActivityForResult(manager.createScreenCaptureIntent(), projectionRequest)
+        startActivityForResult(intent, if (guided) guidedProjectionRequest else projectionRequest)
     }
 
     @Deprecated("Android Activity result used to keep minimum dependencies")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == diagnosticsExportRequest) {
+            if (resultCode != RESULT_OK) return
+            val uri = data?.data ?: return
+            try {
+                val saved = SnowdenDiagnosticReport.file(this).readFully().toString(Charsets.UTF_8)
+                val report = org.json.JSONObject(saved)
+                    .put("incident_log", org.json.JSONObject(OnDeviceIncidentRecorder.exportReport(this)))
+                    .toString(2).toByteArray(Charsets.UTF_8)
+                val output = contentResolver.openOutputStream(uri) ?: error("Файл недоступен")
+                output.use { it.write(report) }
+                status.text = "Отчёт диагностики сохранён."
+            } catch (_: Exception) {
+                status.text = "Ошибка сохранения отчёта. Повторите экспорт."
+            }
+            return
+        }
         if (requestCode == layoutImportRequest) {
             if (resultCode == RESULT_OK && data?.data != null) {
                 try {
@@ -1213,26 +1659,33 @@ class MainActivity : Activity() {
             }
             return
         }
-        if (requestCode == incidentExportRequest) {
-            if (resultCode == RESULT_OK && data?.data != null) {
-                try {
-                    val uri = requireNotNull(data.data)
-                    val bytes = OnDeviceIncidentRecorder.exportReport(this).toByteArray(Charsets.UTF_8)
-                    contentResolver.openOutputStream(uri, "w")?.use { it.write(bytes) }
-                        ?: error("Документ не открыт")
-                    status.text = "Отчёт сохранён (${bytes.size} байт). Прикрепите его к чату для доработки."
-                } catch (_: Exception) {
-                    status.text = "Не удалось сохранить отчёт — журнал остался на телефоне"
-                }
+        if (requestCode == guidedAccessibilityRequest) {
+            val launch = guidedLaunch?.takeIf { it.step == LaunchStep.ACCESSIBILITY } ?: return
+            if (LiveForegroundProbe.connected()) prepareGuidedCapture(launch.target)
+            else {
+                guidedLaunch = null
+                status.text = "Служба управления не подключена. Запусти выбор приложения снова."
             }
             return
         }
-        if (requestCode != projectionRequest) return
-        if (resultCode != RESULT_OK || data == null) { status.text = "Разрешение захвата отменено"; return }
-        if (OperatorStopStore.isStopped(this)) { status.text = "Сессия остановлена"; return }
+        val guided = requestCode == guidedProjectionRequest
+        if (!guided && requestCode != projectionRequest) return
+        val launch = if (guided) guidedLaunch?.takeIf { it.step == LaunchStep.CONSENT } ?: return else null
+        if (resultCode != RESULT_OK || data == null ||
+            (guided && !LiveForegroundProbe.connected())) {
+            guidedLaunch = null
+            status.text = "Захват не разрешён или служба управления отключена"
+            return
+        }
+        if (OperatorStopStore.isStopped(this)) {
+            guidedLaunch = null
+            status.text = "Сессия остановлена"
+            return
+        }
         // Do NOT stopService() and immediately startForegroundService(): Android can
         // deliver both commands to the SAME service before its old onDestroy().
         if (!OnDeviceCaptureLifecycle.gate.mayRequestNewCapture()) {
+            guidedLaunch = null
             status.text = "Предыдущий захват ещё не завершён. Новый не запускается"
             return
         }
@@ -1242,13 +1695,39 @@ class MainActivity : Activity() {
         OnDeviceHandState.reset("Новый захват: фаза не установлена")
         OnDeviceStageBridge.reset("Новый захват")
         refreshHandState()
+        if (launch != null) {
+            if (launch.stopRevision != OperatorStopStore.revision()) {
+                guidedLaunch = null
+                status.text = "Сессия остановлена."
+                return
+            }
+            LiveGamePermissionGate.grantForVerifiedEnvironment(
+                launch.target.pkg, platformExplicitlyPermits = true, operatorConfirmedVirtualOnly = true)
+            if (!LiveGamePermissionGate.permitted()) {
+                guidedLaunch = null
+                status.text = "Не удалось разрешить управление выбранным приложением."
+                return
+            }
+            guidedLaunch = launch.copy(step = LaunchStep.STARTING_CAPTURE,
+                deadline = SystemClock.elapsedRealtime() + 8_000L)
+        }
         val request = Intent(this, CaptureService::class.java).apply {
             action = CaptureService.ACTION_START
             putExtra(CaptureService.EXTRA_RESULT_CODE, resultCode)
             putExtra(CaptureService.EXTRA_DATA, data)
+            if (!CaptureObservationMode.isSpectator() && LiveGamePermissionGate.permitted()) {
+                putExtra(CaptureService.EXTRA_APPROVED_LOBBY_PACKAGE, LiveGamePermissionGate.packageName())
+            }
         }
-        startForegroundService(request)
-        status.text = "Захват запускается. Перейдите в разрешённую тестовую среду; вернитесь для просмотра кадра."
+        try {
+            startForegroundService(request)
+            status.text = if (launch != null) "Захват запускается. ${launch.target.label} откроется автоматически."
+                else "Захват запускается. Перейдите в разрешённую тестовую среду; вернитесь для просмотра кадра."
+        } catch (_: IllegalStateException) {
+            guidedLaunch = null
+            stopCapture()
+            status.text = "Android отклонил запуск захвата. Открой приложение и повтори."
+        }
     }
 
     override fun onRequestPermissionsResult(req: Int, permissions: Array<out String>, results: IntArray) {
@@ -1273,6 +1752,7 @@ class MainActivity : Activity() {
     }
 
     private fun emergencyStop() {
+        guidedLaunch = null
         OperatorStopStore.stop(this)
         OnDeviceRealFrameRegions.clear()
         OnDeviceCaptureLifecycle.gate.requestStop()

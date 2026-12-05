@@ -16,10 +16,14 @@ data class ModelDecisionFrameContext(
     val selectedBetChips: Long?,
     val minBetChips: Long?,
     val maxBetChips: Long?,
-    val equity: FrameBoundEquity?
+    val equity: FrameBoundEquity?,
+    val screenWager: ScreenWager? = null,
+    val screenDealerSeat: Int? = null,
+    val screenHeroSeat: Int? = null
 ) {
     companion object {
         const val FRAME_MAX_AGE_MS = 1_000L
+        const val SCREEN_REPLY_MAX_AGE_MS = 5_000L
 
         fun from(observation: AutonomousObservation): ModelDecisionFrameContext? {
             val cards = observation.independentlyMatchedCards ?: return null
@@ -32,15 +36,26 @@ data class ModelDecisionFrameContext(
                 observation.selectedBetChips, observation.minVerifiedBetChips,
                 observation.maxVerifiedBetChips,
                 observation.equityEvidence?.takeIf { it.matches(observation) }
-                    ?.copy(frameSequence = 0L))
+                    ?.let { evidence ->
+                        // A new Monte Carlo draw is not a changed table fact. Compare
+                        // its inputs/range identity, not its stochastic output.
+                        if (evidence.modelInputs != null)
+                            evidence.copy(frameSequence = 0L, potShare = 0.0, independentSampleCount = 0)
+                        else evidence.copy(frameSequence = 0L)
+                    }, view.screenWager,
+                observation.screenDealerSeat, observation.screenHeroSeat)
         }
     }
 
     fun matchesNext(observation: AutonomousObservation, nowMs: Long): Boolean {
         val current = from(observation) ?: return false
+        val maxAge = if (observation.screenDerived) SCREEN_REPLY_MAX_AGE_MS else FRAME_MAX_AGE_MS
         if (current.capturedAtMs <= capturedAtMs || current.capturedAtMs > nowMs ||
-            nowMs - capturedAtMs > FRAME_MAX_AGE_MS) return false
-        return current.copy(capturedAtMs = capturedAtMs) == this
+            nowMs - capturedAtMs > maxAge) return false
+        // An estimate can finish after the request; absence of a sample was
+        // not a table fact. A present estimate still requires the same inputs.
+        return current.copy(capturedAtMs = capturedAtMs,
+            equity = if (equity == null && current.equity?.modelInputs != null) null else current.equity) == this
     }
 }
 
@@ -99,7 +114,8 @@ object PlayerModelDecisionGuard {
             proposed.expiresAtMs - proposed.proposedAtMs > 1200L ||
             view.capturedAtMs > nowMs ||
             nowMs - view.capturedAtMs > 1200L ||
-            obs.timerRemainingMs == null || obs.timerRemainingMs < 1600L)
+            obs.timerRemainingMs == null ||
+            obs.timerRemainingMs - (nowMs - view.capturedAtMs) < 1600L)
             return refuse(PlayerProposalStatus.STALE_OR_FUTURE_RESPONSE)
         if (proposed.action !in view.legalActions)
             return refuse(PlayerProposalStatus.NOT_LEGAL)

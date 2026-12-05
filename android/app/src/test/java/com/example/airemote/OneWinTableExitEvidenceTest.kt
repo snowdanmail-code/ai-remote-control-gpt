@@ -17,6 +17,58 @@ class OneWinTableExitEvidenceTest {
     private fun stage(phase: HandStage = HandStage.WAITING, trusted: Boolean = true) =
         HandStateSnapshot(phase, trusted, 8L, 42L, "verified test fixture")
 
+    @Test fun arrowAndZeroStackAreDistinctFromUnknownAndContradictions() {
+        assertEquals(OneWinSeatPresence.EMPTY,
+            OneWinSeatPresencePolicy.classify(false, false, false, true))
+        assertEquals(OneWinSeatPresence.OCCUPIED,
+            OneWinSeatPresencePolicy.classify(false, true, false, false))
+        assertNull(OneWinSeatPresencePolicy.classify(false, false, false, false))
+        assertNull(OneWinSeatPresencePolicy.classify(true, false, false, true))
+        assertNull(OneWinSeatPresencePolicy.classify(false, true, false, true))
+    }
+
+    @Test fun visibleArrowsAreAssignedOnlyToUniqueCalibratedSeats() {
+        fun box(x: Int, y: Int) = NormalizedTextBox(x-20, y-20, x+20, y+20)
+        val seats = mapOf(0 to box(500,235), 1 to box(150,348), 2 to box(850,348),
+            3 to box(850,566), 4 to box(400,817), 5 to box(150,566))
+        val arrows = listOf(OneWinVacantSeatMarker(box(850,645), .94),
+            OneWinVacantSeatMarker(box(133,645), .94))
+        assertEquals(setOf(3,5), OneWinSeatPresencePolicy.matchVacancySeats(arrows, seats))
+        assertTrue(OneWinSeatPresencePolicy.matchVacancySeats(arrows, seats - 0).isEmpty())
+        assertTrue(OneWinSeatPresencePolicy.matchVacancySeats(
+            listOf(arrows[0], arrows[0]), seats).isEmpty())
+    }
+
+    @Test fun screenExitNeedsStableSeatsAndTwoResultFramesOfTheSameHand() {
+        val gate = OneWinScreenExitEvidenceGate()
+        assertFalse(gate.inspect(sample(1, 1000), "123456", false, 1100, false, false))
+        assertFalse(gate.inspect(sample(2, 2500), "123456", true, 2600, false, false))
+        assertTrue(gate.inspect(sample(3, 4000), "123456", true, 4100, false, false))
+        assertTrue(gate.permitsCurrent("com.example.onetable", 5, 2, 3, 4200))
+        assertFalse(gate.permitsCurrent("com.example.onetable", 5, 2, 4, 4200))
+        assertFalse(gate.permitsCurrent("com.example.onetable", 5, 2, 3, 5600))
+        assertFalse(gate.inspect(sample(4, 5500), "123457", true, 5600, false, false))
+        assertFalse(gate.inspect(sample(5, 7000), "123457", true, 7100, false, true))
+    }
+
+    @Test fun resultControlsAreNotAnAutoFoldOrAnActiveTurn() {
+        val show = line("Открыть карты", 640, 945, 220)
+        val hide = line("Скрыть карты при выигрыше", 250, 945, 350)
+        val winner = line("Победитель", 700, 570, 190)
+        assertFalse(OneWinScreenRoundEndCue.positive(listOf(show)))
+        assertFalse(OneWinScreenRoundEndCue.positive(listOf(line("Автофолд", 35, 945))))
+        assertTrue(OneWinScreenRoundEndCue.positive(listOf(show, hide)))
+        assertTrue(OneWinScreenRoundEndCue.positive(listOf(show, winner)))
+        assertFalse(OneWinScreenRoundEndCue.positive(listOf(show, hide, line("Колл 0.02", 35, 945))))
+    }
+
+    @Test fun pausePriorityAndAutoFoldAreDistinct() {
+        val show = line("Открыть карты", 640, 945, 220)
+        val reconnect = line("Нет соединения", 400, 500, 240)
+        assertEquals(ScreenTablePause.RECONNECTING, ScreenTablePause.detect(listOf(show, reconnect)))
+        assertEquals(ScreenTablePause.MISSED_TURN, ScreenTablePause.detect(listOf(line("Автофолд", 35, 945))))
+    }
+
     @Test fun exitsOnlyAfterThreeSeparateStableFramesAtThreeSeats() {
         val gate = OneWinTableExitEvidenceGate()
         assertFalse(gate.inspect(sample(1, 1000), stage(), 1200, false, false))

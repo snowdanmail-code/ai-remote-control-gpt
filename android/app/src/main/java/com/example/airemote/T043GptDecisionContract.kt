@@ -26,7 +26,9 @@ object T043GptDecisionContract {
         verifiedHandParticipation: String = "",
         verifiedOpponentSeatRefs: Map<String, Int> = emptyMap(),
         /** T054 optional read-only, current-frame-bound context; never a gesture grant. */
-        turnContext: T054GptTurnBoundContext? = null
+        turnContext: T054GptTurnBoundContext? = null,
+        observedSeatActions: Map<Int, SeatCueAction> = emptyMap(),
+        screenOpponents: List<ScreenOpponentSummary> = emptyList()
     ): String? {
         val view = observation.view
         if (observation.tableId.isBlank() || observation.handId.isBlank() ||
@@ -77,14 +79,53 @@ object T043GptDecisionContract {
             callChips = observation.callChips
         )) ?: return null
         val trustedEquity = observation.equityEvidence?.takeIf { it.matches(observation) }
+        if (observation.screenDerived && turnContext == null) {
+            val encodedProfiles = screenOpponents.sortedBy { it.seat }.map { player ->
+                listOf(player.seat, player.observedHands, player.raises, player.bets,
+                    player.calls, player.checks, player.folds, player.allIns, player.preflopRaises,
+                    player.facedBet, player.foldedFacingBet, player.calledFacingBet, player.raisedFacingBet,
+                    player.style.name, player.streetSamples)
+            }
+            val data = JSONObject()
+                .put("c", JSONArray(normalizedCards))
+                .put("a", JSONArray(view.legalActions.map { it.name }.sorted()))
+                .put("m", JSONArray(listOf(observation.potChips, observation.callChips,
+                    observation.selectedBetChips, observation.minVerifiedBetChips, observation.maxVerifiedBetChips)))
+                .put("t", observation.timerRemainingMs ?: JSONObject.NULL)
+                .put("q", JSONArray(listOf(math.bestHand?.category?.name, math.bestHand?.tiebreak,
+                    math.potOddsRequiredEquity, trustedEquity?.potShare ?: "unavailable",
+                    trustedEquity?.provenance, trustedEquity?.estimateKind ?: "unavailable",
+                    trustedEquity?.independentSampleCount,
+                    trustedEquity?.modelInputs?.opponents ?: observation.screenActiveOpponents)))
+                .put("s", JSONArray(listOf(observation.screenHeroSeat, observation.screenDealerSeat)))
+            view.screenWager?.let { data.put("w", JSONArray(listOf(it.committed, it.basis.name))) }
+            if (encodedProfiles.isNotEmpty()) data.put("p", JSONArray(encodedProfiles))
+            if (observedSeatActions.isNotEmpty()) data.put("b", JSONArray(observedSeatActions.toSortedMap()
+                .map { (seat, action) -> listOf(seat, action.name) }))
+            val request = "NLHE chip units. c=2 hole then board; a=legal; m=pot,call,selected,min,max; " +
+                "t=ms; q=category,kickers,pot odds,equity,source,kind,samples,opponents (null=unknown); s=hero,button; w=committed,display basis; b=badges. " +
+                (if (encodedProfiles.isEmpty()) "" else
+                    "p=seat,hands,raise,bet,call,check,fold,all-in,preflop raise,faced bet,fold/call/raise facing bet,style,street samples (P/F/T/R). " +
+                        "Screen samples are partial. Adjust only to repeat evidence; otherwise baseline. ") +
+                "Use ranges, position, odds and value/bluff lines. Unknown stays unknown. " +
+                "Return only JSON {schema,action,amount_chips}; schema=$SCHEMA; action in a; " +
+                "BET/RAISE amount=selected total, else null.\n" + data
+            return request.takeIf { it.length <= 1_600 }
+        }
         val mathJson = JSONObject()
             .put("made_hand", math.bestHand?.category?.name ?: JSONObject.NULL)
             .put("made_hand_kickers", math.bestHand?.let { JSONArray(it.tiebreak) } ?: JSONObject.NULL)
             .put("pot_odds_required_equity",
                 (if (turnContext == null) math.potOddsRequiredEquity
                  else turnContext.hand.potOddsRequiredEquity) ?: JSONObject.NULL)
-            .put("verified_pot_share_equity", trustedEquity?.potShare ?: JSONObject.NULL)
+            .put("verified_pot_share_equity", trustedEquity?.takeIf { it.modelInputs == null }?.potShare ?: JSONObject.NULL)
             .put("equity_basis", trustedEquity?.provenance ?: "UNKNOWN")
+        trustedEquity?.takeIf { it.modelInputs != null }?.let {
+            mathJson.put("model_estimate", it.potShare)
+                .put("equity_samples", it.independentSampleCount)
+                .put("range_source", it.modelInputs?.rangeSource?.name)
+                .put("opponents", it.modelInputs?.opponents)
+        }
 
         val packet = JSONObject()
             .put("schema", SCHEMA)
@@ -211,6 +252,17 @@ object T043GptDecisionContract {
         }
         if (safeParticipation != null)
             packet.put("hand_participation_verified_only", safeParticipation)
+        val visibleBadges = observedSeatActions.toSortedMap()
+            .filterKeys { it in 0..9 }.map { (seat, action) -> "$seat:${action.name}" }
+        if (visibleBadges.isNotEmpty())
+            packet.put("screen_seat_badges_ocr_only", JSONArray(visibleBadges))
+        val screenStats = JSONArray()
+        if (observation.screenDerived) screenOpponents.sortedBy { it.seat }.take(9).forEach { player ->
+            screenStats.put(JSONArray(listOf(player.seat, player.observedHands, player.samples,
+                player.raises, player.bets, player.calls, player.checks, player.folds, player.allIns,
+                player.preflopRaises, player.style.name)))
+        }
+        if (screenStats.length() > 0) packet.put("screen_profiles_ocr_only", screenStats)
         // JSON-escape every external field. No free-text player names or OCR
         // instructions are interpolated into the system directive.
         // Keep the full verified player context within the 1600-char bound.
@@ -221,7 +273,7 @@ object T043GptDecisionContract {
         // from evidence-backed exploitation. Research is NOT model training.
         // The replacement is shorter than the old prefix, keeping 1600-char
         // prompt budget and the existing response/gesture safety contract.
-        val directive = "NLHE virtual chips: reason by street, position, ranges, verified math and odds. " +
+        val directive = "NLHE chip units: reason by street, position, ranges, verified math and odds. " +
             "Compare baseline and value/bluff lines; exploit only supported leaks with enough samples. " +
             "Unknown facts stay UNKNOWN; OCR provisional. " +
             "Return ONLY JSON {schema,action,amount_chips}, schema=$SCHEMA, " +
@@ -230,16 +282,31 @@ object T043GptDecisionContract {
             if (turnContext == null) "" else
                 "T054 partial context: events=[seq,P/F/T/R street,seat,action]; " +
                 "history NOT complete; bet amounts UNKNOWN.\\n"
-        var prompt = directive + packet.toString()
+        fun render(): String = directive + (if (screenStats.length() == 0) "" else
+            "Screen profiles=[seat,hands,samples,raise,bet,call,check,fold,all-in,preflop-raise,style]. " +
+                "Samples are visible action/street pairs, not opportunities or career rates. " +
+                "Consider thinner value against frequent callers and pressure against frequent folders only when the spot supports it. " +
+                "Use baseline with UNKNOWN or weak evidence.\n") +
+            packet.toString()
+        var prompt = render()
         // Nonessential unverified popup fields must be the FIRST to drop
         // when a bounded decision prompt would exceed the transport size.
+        if (prompt.length > 1_600 && visibleBadges.isNotEmpty()) {
+            packet.remove("screen_seat_badges_ocr_only")
+            prompt = render()
+        }
         if (prompt.length > 1_600 && safeSession != null) {
             packet.remove("session_popup_ocr_only")
-            prompt = directive + packet.toString()
+            prompt = render()
         }
         while (prompt.length > 1_600 && profiles.length() > 0) {
             profiles.remove(profiles.length() - 1)
-            prompt = directive + packet.toString()
+            prompt = render()
+        }
+        while (prompt.length > 1_600 && screenStats.length() > 0) {
+            screenStats.remove(screenStats.length() - 1)
+            if (screenStats.length() == 0) packet.remove("screen_profiles_ocr_only")
+            prompt = render()
         }
         // Never silently erase a verified current-hand roster to squeeze
         // in a model request: that would remove the only evidence of
@@ -292,15 +359,23 @@ object T043GptDecisionContract {
         // A response that arrived after the authenticated frame is stale
         // regardless of the model's view of the remaining timer.
         val view = observation.view
+        val screenReply = observation.screenDerived && allowMatchingLaterFrame
+        val maxReplyAge = if (screenReply) ModelDecisionFrameContext.SCREEN_REPLY_MAX_AGE_MS
+            else MAX_FRAME_AGE_MS
         if (nowMs < view.capturedAtMs ||
-            nowMs - view.capturedAtMs > MAX_FRAME_AGE_MS ||
+            nowMs - view.capturedAtMs > maxReplyAge ||
             observation.handId.isBlank() || observation.turnId.isBlank())
             return Review(false, "STALE_FRAME")
         val proposal = PlayerModelProposal(action, observation.handId,
             observation.turnId, view.captureEpoch, view.frameSequence,
-            observation.windowGeneration, nowMs, nowMs + 200L, amount,
+            observation.windowGeneration, nowMs, nowMs + (if (screenReply) 1_200L else 200L), amount,
             if (allowMatchingLaterFrame) ModelDecisionFrameContext.from(observation) else null)
-        val outcome = PlayerModelDecisionGuard.inspect(observation, proposal, nowMs)
+        // Screen advice can outlive the original JPEG, but it will only execute
+        // on a newer fresh frame that still matches all of the original facts.
+        val reviewAt = if (screenReply) view.capturedAtMs else nowMs
+        val initial = if (screenReply) proposal.copy(proposedAtMs = reviewAt,
+            expiresAtMs = reviewAt + 1_200L) else proposal
+        val outcome = PlayerModelDecisionGuard.inspect(observation, initial, reviewAt)
         return if (outcome.status == PlayerProposalStatus.ACCEPTABLE_CANDIDATE)
             Review(true, "ACCEPTABLE_CANDIDATE_NOT_A_GESTURE", proposal)
         else Review(false, outcome.status.name)

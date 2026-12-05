@@ -6,6 +6,34 @@ package com.example.airemote
  * The caller must prove cards, observation identity and an independent equity
  * estimate on exactly this captured turn. No silent estimate from unknown hands.
  */
+/** The range is a declared hypothesis, not a verified hidden hand. */
+enum class EquityRangeSource { UNIFORM_UNKNOWN, EXPLICIT_WEIGHTED_HYPOTHESIS }
+
+data class EquityModelInputs(
+    val cards: VerifiedDecisionCards,
+    val potChips: Long,
+    val rangeSource: EquityRangeSource,
+    val rangeFingerprint: String,
+    val opponents: Int
+) {
+    fun matches(observation: AutonomousObservation): Boolean {
+        val actual = observation.independentlyMatchedCards ?: return false
+        fun canonical(values: List<String>) = values.map { PokerCard.parse(it).toString() }
+        return try {
+            val hole = canonical(actual.hole)
+            val board = canonical(actual.board)
+            observation.tableHandIndependentlyVerified && observation.windowIndependentlyVerified &&
+                observation.view.foregroundVerified && observation.view.stageVerified &&
+                observation.view.turnVerified && observation.view.exactLabelsVerified &&
+                hole.size == 2 && board.size in setOf(0, 3, 4, 5) &&
+                (hole + board).distinct().size == hole.size + board.size &&
+                cards == VerifiedDecisionCards(hole, board) &&
+                potChips >= 0 && potChips == observation.potChips &&
+                opponents in 1..5 && rangeFingerprint.matches(Regex("[0-9a-f]{64}"))
+        } catch (_: IllegalArgumentException) { false }
+    }
+}
+
 data class FrameBoundEquity(
     val handId: String,
     val turnId: String,
@@ -18,10 +46,17 @@ data class FrameBoundEquity(
     val externallyVerified: Boolean,
     val exactEnumeration: Boolean = false,
     /** Explicit model assumption: a signed input does not reveal hidden opponents. */
-    val provenance: String = "EXTERNALLY_VERIFIED_EQUITY"
+    val provenance: String = "EXTERNALLY_VERIFIED_EQUITY",
+    val modelInputs: EquityModelInputs? = null
 ) {
+    val estimateKind: String get() = if (modelInputs != null) "model_estimate" else "external_evidence"
+
     fun matches(observation: AutonomousObservation): Boolean =
-        externallyVerified && independentSampleCount >= (if (exactEnumeration) 1 else 200) &&
+        (if (modelInputs != null)
+            !exactEnumeration && provenance == "LOCAL_RANGE_MONTE_CARLO" &&
+                modelInputs.matches(observation)
+        else externallyVerified) &&
+            independentSampleCount >= (if (exactEnumeration) 1 else 200) &&
             potShare.isFinite() && potShare in 0.0..1.0 &&
             handId == observation.handId && turnId == observation.turnId &&
             captureEpoch == observation.view.captureEpoch &&
@@ -74,5 +109,42 @@ class VerifiedLocalPokerStrategy : AutonomousStrategy {
         if (LiveAction.FOLD in legal && observation.callChips > 0L && equity < required + 0.06)
             return AutonomousDecision(LiveAction.FOLD, nowTurn, "Local: verified equity below risk threshold")
         return null
+    }
+}
+
+/**
+ * Deadline-only reserve. Used in the explicitly authorized chip session.
+ * Never opens a sizing editor or selects a bet/raise. GPT has first opportunity.
+ */
+class DeadlineConservativeFallback(
+    private val nowMs: () -> Long,
+    private val allowed: (AutonomousObservation) -> Boolean
+) : AutonomousStrategy {
+    override fun decide(observation: AutonomousObservation): AutonomousDecision? {
+        if (!allowed(observation)) return null
+        val age = nowMs() - observation.view.capturedAtMs
+        val remaining = observation.timerRemainingMs?.minus(age) ?: return null
+        if (age !in 0L..1_000L || remaining !in 1_600L..3_000L ||
+            !observation.tableHandIndependentlyVerified || !observation.windowIndependentlyVerified ||
+            !observation.view.turnVerified || !observation.view.exactLabelsVerified ||
+            !observation.view.foregroundVerified || !observation.view.stageVerified) return null
+        val legal = observation.view.legalActions
+        val cost = observation.callChips ?: return null
+        val pot = observation.potChips ?: return null
+        if (cost == 0L && LiveAction.CHECK in legal)
+            return AutonomousDecision(LiveAction.CHECK, observation.turnId, "Fallback: free check")
+        if (cost <= 0L || pot < 0L) return null
+        val estimate = observation.equityEvidence?.takeIf { it.matches(observation) } ?: return null
+        // Sampling uncertainty is not range-model uncertainty. A margin is
+        // still needed; the reserve is not a solver or a guaranteed edge.
+        val margin = 0.06 + 1.96 * kotlin.math.sqrt(0.25 / estimate.independentSampleCount)
+        val required = PokerMath.potOddsRequiredEquity(pot, cost)
+        return when {
+            estimate.potShare >= required + margin && LiveAction.CALL in legal ->
+                AutonomousDecision(LiveAction.CALL, observation.turnId, "Fallback: estimated equity above odds")
+            estimate.potShare < required + margin && LiveAction.FOLD in legal ->
+                AutonomousDecision(LiveAction.FOLD, observation.turnId, "Fallback: conservative fold")
+            else -> null
+        }
     }
 }

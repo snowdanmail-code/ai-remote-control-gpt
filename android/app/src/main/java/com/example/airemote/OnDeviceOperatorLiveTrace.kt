@@ -103,37 +103,69 @@ object OnDeviceOperatorLiveTrace {
         val stop = OperatorStopStore.isStopped(context)
         val capture = FrameStore.isCapturing
         val auto = OnDeviceAutonomousRuntime.status()
+        val resumeStatus = CurrentGameStateText.describe(context, now)
         val cycle = OnDeviceAuthorizedPlayerCycle.status()
         val gpt = OnDeviceVerifiedGptTurnRequests.status()
+        val opponents = OnDeviceVerifiedGptTurnRequests.opponentStatus()
         // Only enum phases are read from screen navigation / profile workflows.
         // Table titles, popup text and player nicknames never enter the timeline.
-        val lobbyPhase = OnDeviceCashLobbySelection.status().phase.name
-        val seatingPhase = OnDeviceOneWinPreSeatScanner.current().phase.name
+        val lobbyStatus = OnDeviceCashLobbySelection.status()
+        val lobbyPhase = lobbyStatus.phase.name
+        val seating = OnDeviceOneWinPreSeatScanner.current()
+        val seatingPhase = seating.phase.name
         val profilePhase = OnDeviceOpponentProfileSweep.status().phase.name
         val studyPhase = OnDeviceOneWinPostSeatStudy.status().phase.name
         val autoLine = "${auto.state}: ${auto.explanation}"
         changed("STOP", if (stop) "Активен" else "Выключен", now)
         changed("Захват", if (capture) "Активен" else "Неактивен", now)
         changed("AUTO", autoLine, now)
+        changed("Состояние", resumeStatus, now)
         changed("GPT", gpt, now)
+        changed("Задержки", OnDeviceTurnTiming.summary(), now)
         changed("Проверка хода", "${cycle.stage}: ${cycle.description}", now)
-        changed("Поиск стола", lobbyPhase, now)
-        changed("Посадка", seatingPhase, now)
+        val origin = FrameStore.windowOrigin
+        val screenTurn = if (stop || !capture) null else OnDeviceOneWinVisualEffects.currentTurn(
+            FrameStore.captureEpoch, origin?.windowGeneration, origin?.observedPackage, now)
+        changed("Экранный ход", screenTurn?.actions?.joinToString { it.name }
+            ?: "Нет свежего активного хода", now)
+        changed("Экранный результат", OnDeviceOneWinVisualEffects.observer.status(), now)
+        changed("Поиск стола", "$lobbyPhase · ${lobbyStatus.message}", now)
+        // Scores are advisory and bounded; do not log raw OCR or popup text.
+        changed("Оценка столов", OnDeviceCashLobbySelection.tableScoreDiagnostics().take(800), now)
+        if (lobbyStatus.phase == CashLobbySelectionPhase.WAITING_LOBBY)
+            changed("Распознавание лобби", OnDeviceOneWinCashLobby.diagnosticStatus(), now)
+        changed("Посадка", "$seatingPhase · ${seating.description}", now)
         changed("Профили соперников", profilePhase, now)
         changed("Изучение соперников", studyPhase, now)
-        val overview = "STOP: ${if (stop) "ДА" else "нет"} · " +
+        changed("Наблюдения перед ходом", opponents, now)
+        // Only same-window, current-frame facts enter the compact view.
+        val frame = FrameStore.latest?.takeIf {
+            !stop && capture && !CaptureObservationMode.isSpectator() &&
+            origin?.safeForLocalDiagnostics == true &&
+            it.captureEpoch == FrameStore.captureEpoch &&
+            it.sourcePackage == origin?.observedPackage &&
+            it.windowGeneration == origin?.windowGeneration &&
+            now-it.capturedAtMs in 0L..2800L
+        }
+        val cards = frame?.playerCardsAtCapture?.takeIf {
+            it.captureEpoch == frame.captureEpoch &&
+            frame.capturedAtMs-it.capturedAtMs in 0L..1400L
+        }
+        val pot = FrameStore.lastSeatRound?.takeIf {
+            frame != null && it.frameSequence == frame.seq && it.hasCurrentMeasurements
+        }?.potMinor
+        val compact = ObservedTableFactsText.render(cards?.hole,cards?.community,pot,
+            frame != null && screenTurn != null, frame != null)
+        val overview = resumeStatus + "\n" + "STOP: ${if (stop) "ДА" else "нет"} · " +
             "Кадры: ${FrameStore.receivedImages} · " +
             "Захват: ${if (capture) "да" else "нет"}\n" +
             "ИИ: ${short(autoLine, 135)}\n" +
             "${short(gpt, 135)}\n" +
             "Ход: ${short(cycle.stage.name + ": " + cycle.description, 135)}\n" +
             "Стол: ${lobbyPhase} · Место: ${seatingPhase} · " +
-            "Профили: ${profilePhase} · Изучение: ${studyPhase}"
+            "Профили: ${profilePhase} · Изучение: ${studyPhase}\n" +
+            "Соперники: $opponents" + (if (overlayEnabled(context)) "\n"+compact else "")
         val recent = timeline.toList().takeLast(limit.coerceIn(1, MAX_ENTRIES)).asReversed()
-        val compact = "Стол: ${short(lobbyPhase, 18)} · Место: ${short(seatingPhase, 22)}\n" +
-            "ИИ: ${short(autoLine, 65)}\n" +
-            "${short(gpt, 78)}\n" +
-            (recent.firstOrNull() ?: "Нет событий")
         return OperatorLiveSnapshot(overview, recent, compact)
     }
 }

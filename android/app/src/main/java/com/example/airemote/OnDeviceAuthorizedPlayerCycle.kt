@@ -2,6 +2,8 @@ package com.example.airemote
 
 import android.content.Context
 import android.os.SystemClock
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The missing Android glue between existing independent modules:
@@ -17,6 +19,11 @@ import android.os.SystemClock
  * provider is still needed. ChatGPT sign-in is not such a provider.
  * No screenshots or credentials are uploaded by this bridge.
  */
+/** Metadata only. The integration obtains its own signed game state. */
+fun interface AuthorizedPokerTurnSource {
+    fun readTurn(reference: OcrFrameTicket): SignedPokerProviderFrame?
+}
+
 enum class AuthorizedCycleStage {
     NOT_CONFIGURED, STOPPED, FRAME_REJECTED, TURN_ACCEPTED,
     AWAITING_INDEPENDENT_RESULT, RESULT_REJECTED, RESULT_CONFIRMED
@@ -29,6 +36,12 @@ data class AuthorizedCycleStatus(
 object OnDeviceAuthorizedPlayerCycle {
     @Volatile private var sourceVerifier: ExternalAttestationVerifier? = null
     private var packetVerifier: Ed25519PokerPacketVerifier? = null
+    @Volatile private var turnSource: AuthorizedPokerTurnSource? = null
+    @Volatile private var sourceGeneration = 0L
+    private val requestActive = AtomicBoolean()
+    private val worker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "authorized-poker-source").apply { isDaemon = true }
+    }
     private var joiner: AuthenticatedPlayerFrameJoiner? = null
     private var resultFrameGate: AuthorizedPostActionFrameGate? = null
     private var activeTableId: String? = null
@@ -49,7 +62,8 @@ object OnDeviceAuthorizedPlayerCycle {
         context: Context,
         providerVerifier: ExternalAttestationVerifier,
         effectVerifier: IndependentEffectVerifier,
-        gamePacketVerifier: Ed25519PokerPacketVerifier
+        gamePacketVerifier: Ed25519PokerPacketVerifier,
+        authorizedTurnSource: AuthorizedPokerTurnSource? = null
     ): Boolean {
         if (!OperatorStopStore.isStopped(context) || FrameStore.isCapturing) return false
         OnDeviceAutonomousRuntime.stop("Подключение внешнего источника")
@@ -66,9 +80,54 @@ object OnDeviceAuthorizedPlayerCycle {
         packetVerifier = gamePacketVerifier
         joiner = AuthenticatedPlayerFrameJoiner(providerVerifier)
         resultFrameGate = AuthorizedPostActionFrameGate(providerVerifier)
+        sourceGeneration++
+        turnSource = authorizedTurnSource
+        OnDeviceAutonomousRuntime.ensureGptOnlyStrategy()
         last = AuthorizedCycleStatus(AuthorizedCycleStage.STOPPED,
             "Источник подключён; требуется операторское разрешение и свежий ход")
         return true
+    }
+
+    /** Request one signed turn for a current, calibrated capture. Drop later frames while busy. */
+    fun offerCapture(context: Context, frame: FrameInfo, reference: OcrFrameTicket) {
+        val generation = sourceGeneration
+        val source = turnSource ?: return
+        val origin = FrameStore.windowOrigin ?: return
+        if (CaptureObservationMode.isSpectator() || OperatorStopStore.isStopped(context) ||
+            !FrameStore.isCapturing || !LiveGamePermissionGate.permitted() ||
+            OnDeviceLiveActionControl.guard.hasUnconfirmedAction() ||
+            LiveGamePermissionGate.packageName() != reference.sourcePackage ||
+            !origin.safeForLocalDiagnostics || origin.captureEpoch != reference.captureEpoch ||
+            origin.observedPackage != reference.sourcePackage ||
+            origin.windowGeneration != reference.windowGeneration ||
+            FrameStore.latest !== frame ||
+            SystemClock.elapsedRealtime() - reference.capturedAtMs !in 0L..1_200L) return
+        val controls = FrameStore.lastActionStrip ?: return
+        if (controls.frameSequence != reference.frameSequence ||
+            controls.status != ActionStripStatus.STABLE_DIAGNOSTIC) return
+        val app = context.applicationContext
+        val display = app.resources.displayMetrics
+        val viewport = CaptureViewport(frame.width, frame.height,
+            display.widthPixels, display.heightPixels, 0, 0, display.widthPixels, display.heightPixels)
+        if (!viewport.valid() || !requestActive.compareAndSet(false, true)) return
+        worker.execute {
+            try {
+                if (generation != sourceGeneration || turnSource !== source ||
+                    OperatorStopStore.isStopped(app)) return@execute
+                val signed = source.readTurn(reference) ?: return@execute
+                synchronized(this) {
+                    if (generation == sourceGeneration && turnSource === source &&
+                        FrameStore.latest === frame && !OperatorStopStore.isStopped(app) &&
+                        LiveGamePermissionGate.packageName() == reference.sourcePackage &&
+                        signed.content.ownTurn)
+                        acceptCurrentTurn(app, signed, viewport)
+                }
+            } catch (_: Exception) {
+                // The next fresh capture can request a state after a source failure.
+            } finally {
+                requestActive.set(false)
+            }
+        }
     }
 
     /**
@@ -106,6 +165,7 @@ object OnDeviceAuthorizedPlayerCycle {
             AuthorizedCycleStage.FRAME_REJECTED, result.error)
         val observation = requireNotNull(result.observation)
         val proof = requireNotNull(result.sourceProof)
+        OnDeviceAutonomousRuntime.continueAfterAutoSeat(context, proof)
         val status = OnDeviceAutonomousRuntime.acceptVerifiedObservation(
             context, observation, proof)
         if (status.state == AutoLoopState.WAITING_FOR_DECISION)
@@ -172,6 +232,8 @@ object OnDeviceAuthorizedPlayerCycle {
     }
 
     @Synchronized fun clear(reason: String = "STOP") {
+        sourceGeneration++
+        turnSource = null
         activeTableId = null
         activeTurnId = null
         OnDeviceEffectAuthority.clear()

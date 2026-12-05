@@ -47,7 +47,7 @@ class AndroidIncidentWiringTest(unittest.TestCase):
         code = src('MainActivity')
         self.assertIn('Intent.ACTION_CREATE_DOCUMENT', code)
         self.assertIn('OnDeviceIncidentRecorder.exportReport(this)', code)
-        self.assertIn('incidentExportRequest', code)
+        self.assertIn('diagnosticsExportRequest', code)
         self.assertNotIn('ACTION_SENDTO', code)
 
     def test_no_network_permission(self):
@@ -70,7 +70,7 @@ class AndroidIncidentWiringTest(unittest.TestCase):
         self.assertLess(code.index('strategy.decide(obs)'),
                         code.index('DecisionDeadlineGate.assess('))
         self.assertLess(code.index('DecisionDeadlineGate.assess('),
-                        code.index('transport.submit(commandId'))
+                        code.index('transport.submitWithVerifiedAmount('))
 
 
 if __name__ == '__main__':

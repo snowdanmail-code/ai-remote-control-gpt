@@ -37,7 +37,10 @@ class TokenTransportRegression(unittest.TestCase):
         build=(R/'android/app/build.gradle.kts').read_text()
         self.assertIn('versionCode = 75',build)
         self.assertIn('applicationIdSuffix = ".dev"',build)
-        self.assertIn('primaryActions',(R/'android/app/src/main/java/com/example/airemote/MainActivity.kt').read_text())
+        main=(R/'android/app/src/main/java/com/example/airemote/MainActivity.kt').read_text()
+        self.assertNotIn('val primaryActions',main)
+        self.assertEqual(main.count('button("ВОЙТИ ЧЕРЕЗ CHATGPT")'),1)
+        self.assertIn('advanced.addView(control)',main)
 
 if __name__=='__main__': unittest.main()
 

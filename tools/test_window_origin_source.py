@@ -10,7 +10,9 @@ class WindowOriginSourceTests(unittest.TestCase):
         self.assertIn("rootInActiveWindow?.packageName", src)
         self.assertIn("main.postDelayed(this, 350L)", src)
         self.assertIn("main.removeCallbacks(rootSampler)", src)
-        self.assertIn("LiveForegroundProbe.noteWindowTransition()", src)
+        self.assertIn("e.windowId == root.windowId", src)
+        self.assertIn("identity.sample(name, root.windowId, activeStateChanged)", src)
+        self.assertNotIn("LiveForegroundProbe.noteWindowTransition()", src)
 
     def test_capture_requires_stable_source_before_decoding(self):
         src = (BASE / "CaptureService.kt").read_text()

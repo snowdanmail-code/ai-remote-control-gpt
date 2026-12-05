@@ -1,0 +1,10 @@
+# Recorded OCR evidence: 20261113_030422, 96.000 seconds
+# Tesseract rus+eng PSM 6 on grayscale contrast-normalized bottom crop, scaled 2x
+# Full frame 1080x2340; coordinates normalized to 0..1000. Word centers below.
+text,x,y,confidence
+Мин,111,955,96.953102
+1/2,263,956,96.851524
+Банк,414,955,96.615593
+Макс,565,955,96.406311
+# Confirm label and amount were not recovered by this OCR pass.
+# ALL-IN not present. This fixture cannot establish a legal action.

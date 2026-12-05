@@ -61,14 +61,16 @@ object LiveTapSafety {
         // Only exact visible labels from the actual target; color is not evidence.
         val normalized = label.trim().uppercase().replace(Regex("\\s+"), " ")
         return when (action) {
-            LiveAction.FOLD -> normalized in setOf("FOLD", "СБРОС", "ПАС")
+            LiveAction.FOLD -> normalized in setOf("FOLD", "ФОЛД", "СБРОС", "СБРОСИТЬ", "ПАС")
             LiveAction.CHECK -> normalized in setOf("CHECK", "ЧЕК", "ПРОПУСТИТЬ")
-            LiveAction.CALL -> normalized in setOf("CALL", "КОЛЛ", "УРАВНЯТЬ") ||
-                (Regex("[0-9][.,][0-9]").containsMatchIn(label) &&
-                    VirtualChipDisplayParser.parseLabel(label)
-                        ?.let { it.kind == NumericCandidateKind.CALL_AMOUNT } == true)
-            LiveAction.BET -> normalized in setOf("BET", "СТАВКА", "ПОСТАВИТЬ")
-            LiveAction.RAISE -> normalized in setOf("RAISE", "РЕЙЗ", "ПОВЫСИТЬ")
+            LiveAction.CALL -> normalized in setOf("CALL", "КОЛЛ", "УРАВНЯТЬ", "ОТВЕТИТЬ") ||
+                VirtualChipDisplayParser.parseActionAmount(label, action) != null
+            LiveAction.BET -> normalized in setOf("BET", "СТАВКА", "ПОСТАВИТЬ") ||
+                VirtualChipDisplayParser.parseActionAmount(label, action) != null ||
+                ScreenWager.explicitAction(label) == action
+            LiveAction.RAISE -> normalized in setOf("RAISE", "РЕЙЗ", "ПОВЫСИТЬ") ||
+                VirtualChipDisplayParser.parseActionAmount(label, action) != null ||
+                ScreenWager.explicitAction(label) == action
         }
     }
 }
@@ -78,14 +80,36 @@ object LiveGamePermissionGate {
     @Volatile private var permittedExternalAutomation = false
     @Volatile private var verifiedInstalledPackage: String? = null
 
-    @Synchronized fun grantForVerifiedEnvironment(packageName: String, platformExplicitlyPermits: Boolean) {
+    private var pendingVirtualChipApproval = false
+    private var virtualChipCaptureEpoch: Long? = null
+
+    @Synchronized fun grantForVerifiedEnvironment(
+        packageName: String, platformExplicitlyPermits: Boolean,
+        operatorConfirmedVirtualOnly: Boolean = false, activeCaptureEpoch: Long? = null
+    ) {
         val plausiblePackage = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
         permittedExternalAutomation = platformExplicitlyPermits && plausiblePackage.matches(packageName)
         verifiedInstalledPackage = if (permittedExternalAutomation) packageName else null
+        val confirmed = permittedExternalAutomation && operatorConfirmedVirtualOnly
+        pendingVirtualChipApproval = confirmed && activeCaptureEpoch == null
+        virtualChipCaptureEpoch = if (confirmed) activeCaptureEpoch else null
     }
+
+    @Synchronized fun bindVirtualChipCapture(packageName: String, captureEpoch: Long) {
+        if (!pendingVirtualChipApproval || packageName != verifiedInstalledPackage) return
+        pendingVirtualChipApproval = false
+        virtualChipCaptureEpoch = captureEpoch
+    }
+
+    @Synchronized fun permitsVirtualChipActions(packageName: String, captureEpoch: Long): Boolean =
+        permittedExternalAutomation && verifiedInstalledPackage == packageName &&
+            virtualChipCaptureEpoch == captureEpoch
+
     @Synchronized fun revoke() {
         permittedExternalAutomation = false
         verifiedInstalledPackage = null
+        pendingVirtualChipApproval = false
+        virtualChipCaptureEpoch = null
     }
     fun permitted(): Boolean = permittedExternalAutomation
     fun packageName(): String? = verifiedInstalledPackage

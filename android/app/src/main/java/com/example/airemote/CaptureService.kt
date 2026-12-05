@@ -26,6 +26,7 @@ class CaptureService : Service() {
         const val ACTION_STOP = "com.example.airemote.STOP_CAPTURE"
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_DATA = "resultData"
+        const val EXTRA_APPROVED_LOBBY_PACKAGE = "approvedLobbyPackage"
     }
 
     private var projection: MediaProjection? = null
@@ -123,6 +124,7 @@ class CaptureService : Service() {
             require(width > 0 && height > 0)
             worker = HandlerThread("OnPhoneCapture").apply { start() }
             reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            var lastExitArmSeatSerial: Long? = null
             reader!!.setOnImageAvailableListener({ images ->
                 val image = images.acquireLatestImage() ?: return@setOnImageAvailableListener
                 try {
@@ -174,6 +176,34 @@ class CaptureService : Service() {
                                 // color pattern is NEVER table identity or tap permission.
                                 // Enforce a bounded wait after every UI menu or
                                 // scrolling gesture even if OCR produces no text.
+                                // Confirmed lobby -> retire old table -> start fresh selection.
+                                if (OnDeviceOneWinTableAutoExit.takeConfirmedReturn(applicationContext, origin)) {
+                                    if (OnDeviceAutonomousRuntime.prepareForTableChange(applicationContext)) {
+                                        OnDeviceOneWinPreSeatScanner.stop("Смена стола")
+                                        OnDeviceCashLobbySelection.reset("Смена стола")
+                                        OnDeviceOneWinCashLobby.reset()
+                                        OnDeviceOneWinRecordedTableUi.reset()
+                                        OnDeviceHandState.reset("Смена стола")
+                                        OnDeviceStageBridge.reset("Смена стола")
+                                        FrameStore.invalidateOccludedSurface(captureEpoch, origin)
+                                        lastSignature = null
+                                        lastEncode = 0L
+                                        lastCardInspectionAt = 0L
+                                        OnDeviceOneWinTableAutoExit.stop("Возврат в лобби подтверждён")
+                                        val resumed = OnDeviceCashLobbySelection.start(applicationContext)
+                                        if (!resumed) FrameStore.captureError = "Лобби подтверждено, новый поиск не запущен"
+                                    }
+                                }
+                                // Arm exit once for each verified automatic seating.
+                                val seatedSerial = OnDeviceOneWinPreSeatScanner.verifiedSeatingSerial(origin)
+                                if (seatedSerial != null && seatedSerial != lastExitArmSeatSerial &&
+                                    (OnDeviceCashLobbySelection.canContinueScreenAuto() ||
+                                        OnDeviceAutonomousRuntime.screenModeActive())) {
+                                    val hero = OneWinPortraitHeroSeat.inferBottomSeat(OnDeviceRealFrameRegions.activeProfile())
+                                    if (OnDeviceOneWinTableAutoExit.active() ||
+                                        (hero != null && OnDeviceOneWinTableAutoExit.arm(applicationContext, hero)))
+                                        lastExitArmSeatSerial = seatedSerial
+                                }
                                 OnDeviceCashLobbySelection.onCaptureTick(now)
                                 // Cash-game lobby is NOT a game table. Only a
                                 // separately armed, budget-capped lobby selector
@@ -187,14 +217,10 @@ class CaptureService : Service() {
                                         applicationContext, screen, origin, now,
                                         allowSelection = choosingLobby
                                     ) {
-                                        !closing && FrameStore.isCapturing &&
-                                        FrameStore.captureEpoch == captureEpoch &&
-                                        FrameStore.windowOrigin?.observedPackage == origin.observedPackage &&
-                                        FrameStore.windowOrigin?.windowGeneration == origin.windowGeneration &&
-                                        LiveForegroundProbe.snapshot()?.let { root ->
-                                            root.packageName == origin.observedPackage &&
-                                            root.windowGeneration == origin.windowGeneration
-                                        } == true
+                                        !closing && AppVisibilityGate.canPublish(visibilityTicket) &&
+                                            FrameStore.isCapturing && FrameStore.captureEpoch == captureEpoch &&
+                                            FrameStore.windowOrigin?.windowGeneration == origin.windowGeneration &&
+                                            windowStillMatches(origin, rootEvidence)
                                     }
                                 }
                                 val surface = RecordedSurfaceGate.inspect(width, height) { x, y ->
@@ -544,6 +570,14 @@ class CaptureService : Service() {
                 "Захват прерван до завершения запуска или после STOP"
             }
             FrameStore.captureError = ""
+            // A capture request can carry the existing session's target. The
+            // selector still rechecks STOP, limits, package and current frames.
+            val approvedLobbyPackage = intent.getStringExtra(EXTRA_APPROVED_LOBBY_PACKAGE)
+            if (approvedLobbyPackage != null &&
+                LiveGamePermissionGate.packageName() == approvedLobbyPackage) {
+                LiveGamePermissionGate.bindVirtualChipCapture(approvedLobbyPackage, requestedEpoch)
+                OnDeviceCashLobbySelection.start(applicationContext)
+            }
             OnDeviceIncidentRecorder.record(applicationContext, IncidentCode.CAPTURE_STARTED,
                 captureEpoch = requestedEpoch)
         } catch (error: Exception) {
@@ -564,9 +598,10 @@ class CaptureService : Service() {
         val pending = PendingIntent.getService(this, 5, stop,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, channel)
-            .setContentTitle("AI Remote Control — захват включён")
-            .setContentText("Локальное наблюдение. STOP удаляет кадры")
-            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("SNOWDEN AI · Захват экрана")
+            .setContentText("Кадры обрабатываются на устройстве. STOP завершает захват.")
+            .setSmallIcon(R.drawable.ic_snowden_notification)
+            .setColor(getColor(R.color.snowden_accent))
             .setOngoing(true)
             .addAction(android.R.drawable.ic_delete, "STOP", pending)
             .build()

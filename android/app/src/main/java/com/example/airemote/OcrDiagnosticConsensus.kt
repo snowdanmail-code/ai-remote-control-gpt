@@ -12,7 +12,7 @@ class OcrDiagnosticConsensus(private val maxGapMs: Long = 3000L) {
     private data class Candidate(
         val ticket: OcrFrameTicket,
         val actions: Set<ExactActionCandidate>,
-        val numbers: Map<NumericCandidateKind, Long>
+        val numbers: Map<NumericCandidateKind, Pair<Long, Int>>
     )
     private var previous: Candidate? = null
 
@@ -25,12 +25,12 @@ class OcrDiagnosticConsensus(private val maxGapMs: Long = 3000L) {
             (reading.actions.isEmpty() && reading.numbers.isEmpty()) ||
             reading.actions.map { it.action }.distinct().size != reading.actions.size ||
             reading.numbers.map { it.kind }.distinct().size != reading.numbers.size ||
-            reading.numbers.any { it.amount < 0L }) {
+            reading.numbers.any { it.amount < 0L || it.fractionalHundredths !in 0..99 }) {
             reset()
             return OcrDiagnosticResult(OcrDiagnosticStatus.REJECTED, "Недостоверное OCR-наблюдение")
         }
         val current = Candidate(ticket, reading.actions.map { it.action }.toSet(),
-            reading.numbers.associate { it.kind to it.amount })
+            reading.numbers.associate { it.kind to (it.amount to it.fractionalHundredths) })
         val old = previous
         if (old == null) {
             previous = current
@@ -52,8 +52,8 @@ class OcrDiagnosticConsensus(private val maxGapMs: Long = 3000L) {
         val amountsAgree = listOf(NumericCandidateKind.POT, NumericCandidateKind.CALL_AMOUNT).all {
             old.numbers[it] == current.numbers[it]
         }
-        val oldTimer = old.numbers[NumericCandidateKind.TIMER_SECONDS]
-        val newTimer = current.numbers[NumericCandidateKind.TIMER_SECONDS]
+        val oldTimer = old.numbers[NumericCandidateKind.TIMER_SECONDS]?.first
+        val newTimer = current.numbers[NumericCandidateKind.TIMER_SECONDS]?.first
         val timerAgrees = if (oldTimer == null && newTimer == null) true
             else if (oldTimer == null || newTimer == null) false
             else newTimer <= oldTimer && oldTimer - newTimer <= (delta + 999L) / 1000L + 2L

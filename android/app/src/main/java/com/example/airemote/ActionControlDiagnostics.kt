@@ -83,21 +83,26 @@ class ActionControlDiagnostics(
         val text = raw.trim().lowercase().replace(Regex("\\s+"), " ")
         return when (lane) {
             HeroControlLane.FOLD -> when (text) {
-                "fold", "сброс", "пас", "сбросить" -> ExactActionCandidate.FOLD
+                "fold", "фолд", "сброс", "пас", "сбросить" -> ExactActionCandidate.FOLD
                 else -> null
             }
             HeroControlLane.CHECK_CALL -> when (text) {
                 "check", "чек", "пропустить" -> ExactActionCandidate.CHECK
                 "call", "колл", "уравнять", "ответить" -> ExactActionCandidate.CALL
-                else -> VirtualChipDisplayParser.parseLabel(raw)
-                    ?.takeIf { it.kind == NumericCandidateKind.CALL_AMOUNT &&
-                        Regex("[0-9][.,][0-9]").containsMatchIn(raw) }
+                else -> VirtualChipDisplayParser.parseActionAmount(raw, LiveAction.CALL)
                     ?.let { ExactActionCandidate.CALL }
             }
             HeroControlLane.BET_RAISE -> when (text) {
                 "bet", "ставка", "поставить" -> ExactActionCandidate.BET
                 "raise", "рейз", "повысить" -> ExactActionCandidate.RAISE
-                else -> null
+                else -> when {
+                    VirtualChipDisplayParser.parseActionAmount(raw, LiveAction.BET) != null ||
+                        ScreenWager.explicitAction(raw) == LiveAction.BET ->
+                        ExactActionCandidate.BET
+                    VirtualChipDisplayParser.parseActionAmount(raw, LiveAction.RAISE) != null ||
+                        ScreenWager.explicitAction(raw) == LiveAction.RAISE -> ExactActionCandidate.RAISE
+                    else -> null
+                }
             }
         }
     }

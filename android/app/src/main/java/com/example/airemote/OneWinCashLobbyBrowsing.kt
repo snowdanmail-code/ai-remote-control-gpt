@@ -28,28 +28,53 @@ object OneWinCashLobbySortParser {
     private val spaces = Regex("""\s+""")
     private val headings = setOf("отсортировано по", "sort by", "сортировка")
 
-    fun read(lines: List<PositionedOcrLine>): OneWinLobbySortMenu? {
+    // Partial evidence is useful for diagnostics and excluding obscured lobby rows.
+    // It is never sufficient for menu navigation.
+    fun read(lines: List<PositionedOcrLine>): OneWinLobbySortMenu? =
+        inspect(lines)?.takeIf { it.navigable }
+
+    fun inspect(lines: List<PositionedOcrLine>): OneWinLobbySortMenu? {
         val nearLeft = lines.filter { line ->
             line.box.valid() && line.box.centerX() in 50..485 &&
                 line.box.centerY() in 145..460 &&
-                line.text.length in 3..58
+                line.text.length in 2..58
         }
         fun norm(raw: String) = raw.lowercase().trim().replace(spaces, " ")
-        val heading = nearLeft.any { norm(it.text) in headings && it.box.centerY() < 240 }
+        // Sparse text OCR sometimes divides a Russian label into separate
+        // words. Join only nonoverlapping horizontal pieces on one text row.
+        val grouped = mutableListOf<PositionedOcrLine>()
+        for (line in nearLeft) {
+            val row = nearLeft.filter {
+                kotlin.math.abs(it.box.centerY() - line.box.centerY()) <= 8
+            }.sortedBy { it.box.left }
+            if (row.size < 2 || row.zipWithNext().any { (a, b) ->
+                    b.box.left < a.box.right || b.box.left - a.box.right > 65
+                }) continue
+            val combined = PositionedOcrLine(row.joinToString(" ") { it.text },
+                NormalizedTextBox(row.minOf { it.box.left }, row.minOf { it.box.top },
+                    row.maxOf { it.box.right }, row.maxOf { it.box.bottom }))
+            if (combined !in grouped) grouped.add(combined)
+        }
+        val candidates = (nearLeft + grouped).distinct()
+        val heading = candidates.any { norm(it.text) in headings && it.box.centerY() < 240 }
         if (!heading) return null
         val options = mutableMapOf<OneWinLobbySort, NormalizedTextBox>()
-        for (line in nearLeft) {
+        for (line in candidates) {
             val normalized = norm(line.text)
             val match = OneWinLobbySort.entries.singleOrNull {
                 norm(it.russianLabel) == normalized
             } ?: continue
-            if (options.containsKey(match)) return null // duplicate label is ambiguous
+            if (options.containsKey(match)) {
+                // Duplicate label at a different row invalidates the menu.
+                if (options[match] == line.box) continue
+                return OneWinLobbySortMenu(emptyMap(), true)
+            }
             options[match] = line.box
         }
         val ys = options.values.map { it.centerY() }.sorted()
-        if (ys.zipWithNext().any { (a,b) -> b - a < 20 }) return null
-        val menu = OneWinLobbySortMenu(options, true)
-        return menu.takeIf { it.navigable }
+        if (ys.zipWithNext().any { (a,b) -> b - a < 20 })
+            return OneWinLobbySortMenu(emptyMap(), true)
+        return OneWinLobbySortMenu(options, true)
     }
 }
 

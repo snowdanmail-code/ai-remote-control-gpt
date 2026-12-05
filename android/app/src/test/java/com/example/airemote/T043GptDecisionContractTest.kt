@@ -52,6 +52,24 @@ class T043GptDecisionContractTest {
         assertTrue(prompt.length <= 1_600)
     }
 
+    @Test fun compactScreenRequestPreservesCardsBoundsAndAllSeats() {
+        val turn = observation().copy(screenDerived = true, screenHeroSeat = 4, screenDealerSeat = 3)
+        val baseline = requireNotNull(T043GptDecisionContract.buildPrompt(observation(), cards(), 2_000L))
+        val compact = requireNotNull(T043GptDecisionContract.buildPrompt(turn, cards(), 2_000L))
+        assertTrue(compact.length < baseline.length)
+        val players = (0..8).map { seat -> ScreenOpponentSummary(seat, 48, 22, 10, 24, 18, 27,
+            10, 8, 12, 4, 6, 2, 71, listOf(40, 30, 25, 16)) }
+        val full = requireNotNull(T043GptDecisionContract.buildPrompt(turn, cards(), 2_000L,
+            screenOpponents = players))
+        val data = org.json.JSONObject(full.substringAfter('\n'))
+        assertEquals(9, data.getJSONArray("p").length())
+        assertEquals("Ah", data.getJSONArray("c").getString(0))
+        assertEquals(400, data.getJSONArray("m").getInt(0))
+        assertEquals(150, data.getJSONArray("m").getInt(2))
+        assertEquals(3, data.getJSONArray("s").getInt(1))
+        assertFalse(data.has("hand_id"))
+    }
+
     @Test fun staleCardsOrUntrustedTurnCannotBuildPrompt() {
         assertNull(T043GptDecisionContract.buildPrompt(observation(trusted = false), cards(), 2_000L))
         assertNull(T043GptDecisionContract.buildPrompt(observation(), cards(), 3_000L))

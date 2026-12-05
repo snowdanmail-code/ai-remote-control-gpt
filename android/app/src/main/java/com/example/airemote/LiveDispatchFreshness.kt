@@ -5,7 +5,7 @@ package com.example.airemote
  */
 enum class LiveDispatchCheck {
     VALID, MISSING_CAPTURE, DIFFERENT_CAPTURE, LATE_QUEUE,
-    STALE_OBSERVATION, UNVERIFIED_FOREGROUND, WINDOW_CHANGED
+    STALE_OBSERVATION, UNVERIFIED_FOREGROUND, WINDOW_CHANGED, TURN_EXPIRED
 }
 
 object LiveDispatchFreshness {
@@ -16,6 +16,8 @@ object LiveDispatchFreshness {
                captureActive: Boolean, actualRootPackage: String?,
                approvedPackage: String?, actualWindowGeneration: Long? = null): LiveDispatchCheck {
         if (!captureActive) return LiveDispatchCheck.MISSING_CAPTURE
+        if (command.verifiedWagerDeadlineMs?.let { nowMs >= it - 160L } == true)
+            return LiveDispatchCheck.TURN_EXPIRED
         if (command.captureEpoch != currentCaptureEpoch) return LiveDispatchCheck.DIFFERENT_CAPTURE
         if (nowMs < command.createdMs || nowMs - command.createdMs > MAX_QUEUE_DELAY_MS)
             return LiveDispatchCheck.LATE_QUEUE

@@ -42,8 +42,12 @@ data class T048Reading(
     val seatContributionsMinor: Map<Int, Long> = emptyMap(),
     val seatCardBacks: Map<Int, Boolean> = emptyMap(),
     val actionBadges: Map<Int, SeatCueAction> = emptyMap(),
-    val combined: List<T048CombinedCue> = emptyList()
+    val combined: List<T048CombinedCue> = emptyList(),
+    val seatStacksMinor: Map<Int, Long> = emptyMap(),
+    private val freshPair: Boolean = false
 ) {
+    val hasCurrentMeasurements: Boolean get() = status == T048ReadingStatus.OBSERVED ||
+        (status == T048ReadingStatus.INCONCLUSIVE && freshPair)
     /**
      * The displayed pot often ALREADY equals the sum of chips by seats.
      * Equality is a useful visual diagnostic, NOT a second pot.
@@ -63,10 +67,11 @@ class T048SeatSignalFusion {
     @Synchronized fun reset() { previous = null }
 
     @Synchronized fun observe(current: T048SeatFrame, nowMs: Long): T048Reading {
-        fun result(s: T048ReadingStatus, cues: List<T048CombinedCue> = emptyList()) =
+        fun result(s: T048ReadingStatus, cues: List<T048CombinedCue> = emptyList(),
+                   freshPair: Boolean = false) =
             T048Reading(s, current.ticket.frameSequence,
                 current.displayedPotMinor, current.contributionsMinor,
-                current.blueCardBacks, current.actions, cues)
+                current.blueCardBacks, current.actions, cues, current.stacksMinor, freshPair)
         val t = current.ticket
         if (t.sourcePackage.isBlank() || t.captureEpoch < 0 ||
             t.windowGeneration < 0 || t.frameSequence <= 0 ||
@@ -153,7 +158,7 @@ class T048SeatSignalFusion {
                 "Board advanced and previous seat amounts disappeared; collection plausible, not proven (OCR may have missed labels)"))
         }
         return result(if (cues.isEmpty()) T048ReadingStatus.INCONCLUSIVE
-            else T048ReadingStatus.OBSERVED, cues)
+            else T048ReadingStatus.OBSERVED, cues, freshPair = true)
     }
 }
 

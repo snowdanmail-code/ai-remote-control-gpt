@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:name="ring" android:pivotX="54" android:pivotY="54">
+        <path android:strokeColor="@color/snowden_accent" android:strokeWidth="2.2" android:strokeLineCap="round"
+            android:pathData="M54,17a37,37 0,0 1,37 37 M54,91a37,37 0,0 1,-37 -37"/>
+    </group>
+    <group android:translateX="22.5" android:translateY="22.5" android:scaleX="2.1" android:scaleY="2.1">
+        <path android:fillColor="#20284C" android:strokeColor="#9695F4" android:strokeWidth="0.65"
+            android:pathData="M15,3L25,9V21L15,27L5,21V9Z"/>
+        <path android:fillColor="@color/snowden_ink" android:pathData="M7,16H12L16,9H23L21,12H17L13,19H7Z M7,12L9,9H13L11,12Z M17,19L19,16H23L21,19Z"/>
+    </group>
+</vector>

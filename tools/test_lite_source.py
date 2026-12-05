@@ -61,7 +61,7 @@ class AndroidLiteIsolationTests(unittest.TestCase):
     def test_future_login_not_faked(self):
         activity = (KOTLIN/'MainActivity.kt').read_text()
         self.assertIn('ChatGptCloudBridge.startSignIn', activity)
-        self.assertIn('ChatGptCloudBridge.testInference', activity)
+        self.assertIn('ChatGptCloudBridge.testInference', (KOTLIN/'SnowdenDiagnosticSuite.kt').read_text())
         self.assertNotIn('ВОЙТИ В CHATGPT ПО ПАРОЛЮ', activity)
 
     def test_actual_capture_ocr_still_present(self):

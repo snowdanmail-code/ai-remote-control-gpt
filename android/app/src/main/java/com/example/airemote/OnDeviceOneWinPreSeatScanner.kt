@@ -50,11 +50,18 @@ object OnDeviceOneWinPreSeatScanner {
     private var requestCounter = 0L
     private var pendingSeatTap: OneWinVacantSeatTapTicket? = null
     private var lastSeatTapObservationAtMs = 0L
+    private var seatTapCompletedAtMs: Long? = null
+    private var lastBuyInDialogFrameAtMs: Long? = null
     private var buyInNoTextFrames = 0
     private var buyInVerifiedOnce = false
     private var lastVerifiedBuyIn: OneWinBuyInDialogReading? = null
     private var confirmedSeatedWindow: Long? = null
+    private var manuallySeated = false
     private val postBuyInHero = OneWinBottomHeroAfterBuyInAgreement()
+    private var blindWaitCheckPending = false
+    private var blindWaitClickSent = false
+    private var blindWaitOff = false
+    private var blindWaitFirstCheckAtMs: Long? = null
     @Volatile private var status = OneWinPreSeatDiagnostic(
         OneWinPreSeatPhase.OFF, "Диагностика посадки выключена")
 
@@ -69,6 +76,37 @@ object OnDeviceOneWinPreSeatScanner {
             origin.windowGeneration == confirmedSeatedWindow &&
             FrameStore.captureEpoch == epoch &&
             FrameStore.isCapturing
+    @Synchronized internal fun verifiedManualSeatedIn(origin: WindowOriginAssessment): Boolean =
+        manuallySeated && verifiedSeatedIn(origin)
+
+    /** Existing session only: do not start a seat or buy-in gesture here. */
+    @Synchronized internal fun acceptManualSeat(
+        context: Context, origin: WindowOriginAssessment, obs: AutonomousObservation,
+        panel: OneWinRecordedUiSnapshot?, stack: Long?, now: Long
+    ): Boolean {
+        if (status.phase != OneWinPreSeatPhase.OFF || inFlight ||
+            pendingSeatTap != null || pendingBuyInTap != null ||
+            OperatorStopStore.isStopped(context) || CaptureObservationMode.isSpectator() ||
+            !FrameStore.isCapturing || FrameStore.captureEpoch != obs.view.captureEpoch ||
+            !LiveGamePermissionGate.permitsVirtualChipActions(obs.foregroundPackage,obs.view.captureEpoch) ||
+            OnDeviceLiveActionControl.guard.hasUnconfirmedAction() ||
+            !origin.safeForLocalDiagnostics ||
+            origin.observedPackage != obs.foregroundPackage ||
+            origin.captureEpoch != obs.view.captureEpoch ||
+            origin.windowGeneration != obs.windowGeneration ||
+            !ManualSeatedProof.matches(obs,panel,stack,now)) return false
+        stop("Ручная посадка: новый подтверждённый контекст")
+        observedPackage = obs.foregroundPackage
+        epoch = obs.view.captureEpoch
+        confirmedSeatedWindow = obs.windowGeneration
+        manuallySeated = true
+        status = OneWinPreSeatDiagnostic(OneWinPreSeatPhase.SEATED,
+            "Ручная посадка подтверждена: карты HERO, стек и две согласованные панели хода")
+        return true
+    }
+
+    @Synchronized fun verifiedSeatingSerial(origin: WindowOriginAssessment): Long? =
+        session.takeIf { verifiedSeatedIn(origin) }
     @Synchronized fun active(): Boolean =
         status.phase !in setOf(OneWinPreSeatPhase.OFF, OneWinPreSeatPhase.CANCELLED,
             OneWinPreSeatPhase.BLOCKED, OneWinPreSeatPhase.SEATED)
@@ -93,11 +131,18 @@ object OnDeviceOneWinPreSeatScanner {
         seatTapAttempted = false
         pendingSeatTap = null
         lastSeatTapObservationAtMs = 0L
+        seatTapCompletedAtMs = null
+        lastBuyInDialogFrameAtMs = null
         buyInNoTextFrames = 0
         buyInVerifiedOnce = false
         lastVerifiedBuyIn = null
         confirmedSeatedWindow = null
+        manuallySeated = false
         postBuyInHero.reset()
+        blindWaitCheckPending = false
+        blindWaitClickSent = false
+        blindWaitOff = false
+        blindWaitFirstCheckAtMs = null
         requestCounter++
         arrowAgreement.reset()
         buyInAgreement.reset()
@@ -135,17 +180,14 @@ object OnDeviceOneWinPreSeatScanner {
             stop("Захват/разрешение изменены; посадка сброшена")
             return
         }
-        if (status.phase in setOf(OneWinPreSeatPhase.MIN_TAP_PENDING,
-                OneWinPreSeatPhase.OK_TAP_PENDING) &&
-            pendingBuyInTap != null && nowMs >= lastBuyInTouchMs &&
+        if (pendingBuyInTap != null && nowMs >= lastBuyInTouchMs &&
             nowMs - lastBuyInTouchMs > 12_000L) {
             pendingBuyInTap = null
             status = status.copy(phase = OneWinPreSeatPhase.BLOCKED,
                 description = "Не получено подтверждение жеста бай-ина от Android; " +
                     "касание больше не повторяем")
         }
-        if (status.phase == OneWinPreSeatPhase.SEAT_TAP_PENDING &&
-            pendingSeatTap != null &&
+        if (pendingSeatTap != null &&
             nowMs >= lastSeatTapObservationAtMs &&
             nowMs - lastSeatTapObservationAtMs > 12_000L) {
             pendingSeatTap = null
@@ -153,6 +195,13 @@ object OnDeviceOneWinPreSeatScanner {
                 description = "Android не подтвердил касание за 12 секунд; " +
                     "повторного нажатия не выполняем",
                 gesture = OneWinSeatEntryGestureOutcome.REJECTED_BY_ANDROID)
+        }
+        val seatCompleted = seatTapCompletedAtMs
+        if (status.phase == OneWinPreSeatPhase.WAITING_BUYIN_AFTER_TAP &&
+            seatCompleted != null && nowMs - seatCompleted >= 25_000L) {
+            status = status.copy(phase = OneWinPreSeatPhase.BLOCKED,
+                description = "После касания места окно «Бай-Ин» не появилось за 25 секунд. " +
+                    "Касание не повторено.")
         }
     }
 
@@ -225,6 +274,7 @@ object OnDeviceOneWinPreSeatScanner {
                     decision.step == OneWinMinBuyInStep.PRESS_MIN
             OneWinBuyInTapPurpose.CONFIRM_OK ->
                 status.phase == OneWinPreSeatPhase.OK_TAP_PENDING &&
+                    LiveGamePermissionGate.permitsVirtualChipActions(ticket.sourcePackage, ticket.captureEpoch) &&
                     okTapAttempted &&
                     ticket.target == ticket.expected.okBox &&
                     ticket.expected.inputCents == ticket.minimumCents &&
@@ -331,16 +381,11 @@ object OnDeviceOneWinPreSeatScanner {
                 if (pendingSeatTap != ticket) return@synchronized
                 pendingSeatTap = null
                 if (submitted) {
-                    // OCR may see the modal before Android delivers the
-                    // gesture-completion callback. NEVER regress an already
-                    // confirmed buy-in or seated state back to WAITING.
-                    if (status.phase == OneWinPreSeatPhase.SEAT_TAP_PENDING)
-                        status = status.copy(
-                            phase = OneWinPreSeatPhase.WAITING_BUYIN_AFTER_TAP,
-                            description = "Касание свободного места выполнено; " +
-                                "ищем «Бай-Ин» на новых кадрах",
-                            gesture = OneWinSeatEntryGestureOutcome.ACCEPTED_BY_ANDROID)
-                    else status = status.copy(
+                    seatTapCompletedAtMs = SystemClock.elapsedRealtime()
+                    status = status.copy(
+                        phase = OneWinPreSeatPhase.WAITING_BUYIN_AFTER_TAP,
+                        description = "Касание свободного места выполнено; " +
+                            "ищем «Бай-Ин» на новых кадрах",
                         gesture = OneWinSeatEntryGestureOutcome.ACCEPTED_BY_ANDROID)
                 } else status = status.copy(
                     phase = OneWinPreSeatPhase.BLOCKED,
@@ -350,6 +395,44 @@ object OnDeviceOneWinPreSeatScanner {
             }
         }
     }
+
+    /**
+     * The game's post-seat checkbox can be visible while waiting for cards.
+     * Inspect it after the verified buy-in closes so waiting for BB cannot
+     * deadlock the transition that needs two reads of the player's cards.
+     */
+    private fun checkWaitBigBlind(ticket: OcrFrameTicket, now: Long): Boolean {
+        val okAt = okTapCompletedAtMs ?: return false
+        if (blindWaitOff || ticket.capturedAtMs <= okAt ||
+            !LiveGamePermissionGate.permitsVirtualChipActions(ticket.sourcePackage, ticket.captureEpoch))
+            return false
+        val first = blindWaitFirstCheckAtMs ?: now.also { blindWaitFirstCheckAtMs = it }
+        if (now - first >= 8_000L) return false
+        if (!blindWaitCheckPending) {
+            val service = LiveForegroundProbe.activeService() ?: return false
+            val generation = session
+            blindWaitCheckPending = true
+            service.checkOneWinWaitBigBlind(ticket, allowClick = !blindWaitClickSent) { result ->
+                synchronized(this) {
+                    if (session != generation) return@synchronized
+                    blindWaitCheckPending = false
+                    when (result) {
+                        OneWinWaitBigBlindResult.CLICK_SENT -> blindWaitClickSent = true
+                        OneWinWaitBigBlindResult.ALREADY_OFF -> blindWaitOff = true
+                        else -> Unit
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    @Synchronized internal fun mayDisableWaitBigBlind(ticket: OcrFrameTicket): Boolean =
+        active() && blindWaitCheckPending && !blindWaitClickSent &&
+            pendingBuyInTap == null && buyInVerifiedOnce &&
+            ticket.capturedAtMs > (okTapCompletedAtMs ?: Long.MAX_VALUE) &&
+            ticket.capturedAtMs > (lastBuyInDialogFrameAtMs ?: Long.MAX_VALUE) &&
+            ticket.sourcePackage == observedPackage && ticket.captureEpoch == epoch
 
     fun offer(context: Context, frame: Bitmap, origin: WindowOriginAssessment,
               capturedAt: Long, tableLike: Boolean,
@@ -416,7 +499,18 @@ object OnDeviceOneWinPreSeatScanner {
                     OneWinPreSeatPhase.VACANCIES_CONFIRMED)) {
                 val stable = arrowAgreement.observe(ticket, evidence.first)
                 val choice = OneWinVacantSeatGeometry.choose(stable)
-                if (choice != null) {
+                val table = selectedTable
+                val limits = OneWinCashLobbyLimitsStore.read(context)
+                val vacancies = stable.mapNotNull { OneWinVacantSeatGeometry.slotFor(it) }
+                    .distinct().size
+                val tooFewPlayers = table != null && limits != null &&
+                    OneWinCashLobbySelector.tooFewPlayers(table.totalSeats, vacancies, limits)
+                if (choice != null && tooFewPlayers) {
+                    knownVacancies = stable
+                    status = OneWinPreSeatDiagnostic(OneWinPreSeatPhase.SEARCHING,
+                        "В открытом столе слишком мало игроков. Ждём заполнения, место не нажимаем",
+                        stable)
+                } else if (choice != null) {
                     knownVacancies = stable
                     status = OneWinPreSeatDiagnostic(
                         OneWinPreSeatPhase.VACANCIES_CONFIRMED,
@@ -469,8 +563,14 @@ object OnDeviceOneWinPreSeatScanner {
                     knownVacancies = emptyList()
                     arrowAgreement.reset()
                     buyInAgreement.reset()
-                    status = OneWinPreSeatDiagnostic(OneWinPreSeatPhase.SEARCHING,
+                    postBuyInHero.reset()
+                    status = status.copy(description =
                         "Окно / захват не подтверждены; требуется новый кадр")
+                    return@inspectStructured
+                }
+                val seatCompleted = seatTapCompletedAtMs
+                if (pendingSeatTap != null ||
+                    (seatCompleted != null && ticket.capturedAtMs <= seatCompleted)) {
                     return@inspectStructured
                 }
                 val lines = outcome.getOrNull()?.lines
@@ -509,16 +609,23 @@ object OnDeviceOneWinPreSeatScanner {
                         val seated = postBuyInHero.observe(evidence, now,
                             buyInPreviouslyVerified = true,
                             dialogStillVisible = false,
-                            afterBuyInCompletedAtMs = okTapCompletedAtMs)
-                        if (seated) confirmedSeatedWindow = ticket.windowGeneration
+                            afterBuyInCompletedAtMs = listOfNotNull(
+                                okTapCompletedAtMs, lastBuyInDialogFrameAtMs).maxOrNull())
+                        val checkingBlindWait = tableLike && checkWaitBigBlind(ticket, now)
+                        val seatingComplete = seated && !checkingBlindWait
+                        if (seatingComplete) confirmedSeatedWindow = ticket.windowGeneration
                         status = status.copy(
-                            phase = if (seated) OneWinPreSeatPhase.SEATED
+                            phase = if (seatingComplete) OneWinPreSeatPhase.SEATED
                                 else OneWinPreSeatPhase.VERIFYING_SEATED,
-                            description = if (seated)
-                                "После подтверждённого бай-ина найдены две " +
-                                    "последовательные пары своих карт снизу. HERO за столом."
-                            else "Окно бай-ина закрыто; ожидаем подтверждение " +
-                                "двух нижних карт на новых кадрах. Посадка ещё не доказана.",
+                            description = when {
+                                seatingComplete && blindWaitOff ->
+                                    "Посадка подтверждена. «Дождаться ББ» выключено."
+                                seatingComplete && blindWaitFirstCheckAtMs != null ->
+                                    "Посадка подтверждена. Состояние «Дождаться ББ» не подтверждено."
+                                seatingComplete -> "Посадка подтверждена по свежим картам."
+                                checkingBlindWait -> "Проверяем «Дождаться ББ» и свежие карты."
+                                else -> "Окно бай-ина закрыто; ожидаем подтверждение своих карт."
+                            },
                             vacancies = emptyList(),
                             buyIn = lastVerifiedBuyIn)
                     } else if (status.phase in setOf(
@@ -533,6 +640,7 @@ object OnDeviceOneWinPreSeatScanner {
                     }
                     return@inspectStructured
                 }
+                lastBuyInDialogFrameAtMs = ticket.capturedAtMs
                 if (reading.status == OneWinBuyInReadingStatus.INCOMPLETE) {
                     buyInAgreement.reset()
                     postBuyInHero.reset()
@@ -545,11 +653,18 @@ object OnDeviceOneWinPreSeatScanner {
                                 "ожидаем подтверждение посадки")
                         return@inspectStructured
                     }
+                    val verified = lastVerifiedBuyIn
+                    if (!autoConfirmMinimum && buyInVerifiedOnce && verified != null &&
+                        reading.compatibleWithVerifiedAmounts(verified)) {
+                        status = status.copy(description =
+                            "Окно бай-ина распознано частично. Проверяем закрытие окна и свежие карты.")
+                        return@inspectStructured
+                    }
                     buyInVerifiedOnce = false
                     lastVerifiedBuyIn = null
                     status = status.copy(
                         phase = OneWinPreSeatPhase.BUYIN_RECHECK,
-                        description = "Окно бай-ина не полностью распознано, ждём новый кадр",
+                        description = reading.reason + "; повторно читаем окно",
                         buyIn = reading, withinConfiguredLimits = false)
                     return@inspectStructured
                 }
@@ -591,7 +706,8 @@ object OnDeviceOneWinPreSeatScanner {
                     OneWinPreSeatDiagnostic(OneWinPreSeatPhase.BUYIN_VERIFIED,
                         if (agreed.withinLimits(limits))
                             "Бай-ин распознан и укладывается в сохранённые лимиты. " +
-                                "Требуется отдельное подтверждение оператора; ОК не нажимали"
+                                if (autoConfirmMinimum) "Проверяем автоматическое подтверждение"
+                                else "Ожидается подтверждение бай-ина оператором"
                         else "Бай-ин распознан, но не подтверждён лимитами. ОК запрещён",
                         knownVacancies, agreed, agreed.withinLimits(limits),
                         previous.selectedSlot, previous.gesture)
@@ -616,7 +732,18 @@ object OnDeviceOneWinPreSeatScanner {
                     val decision = OneWinMinimumBuyInPolicy.evaluate(
                         agreed, limits, minimumTapAttempted, selectedTable)
                     when (decision.step) {
-                        OneWinMinBuyInStep.PRESS_MIN, OneWinMinBuyInStep.PRESS_OK ->
+                        OneWinMinBuyInStep.PRESS_OK -> {
+                            if (LiveGamePermissionGate.permitsVirtualChipActions(
+                                    ticket.sourcePackage, ticket.captureEpoch)) {
+                                dispatchMinimumBuyInDecision(context, now, ticket,
+                                    originalFrameWidth, originalFrameHeight, agreed, decision)
+                            } else {
+                                autoConfirmMinimum = false
+                                status = status.copy(description =
+                                    "Минимум проверен; разрешение виртуальной сессии не связано с текущим захватом.")
+                            }
+                        }
+                        OneWinMinBuyInStep.PRESS_MIN ->
                             dispatchMinimumBuyInDecision(context, now, ticket,
                                 originalFrameWidth, originalFrameHeight,
                                 agreed, decision)

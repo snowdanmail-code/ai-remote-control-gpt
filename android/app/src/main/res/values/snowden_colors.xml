@@ -1,0 +1,10 @@
+<resources>
+    <color name="snowden_night">#090C19</color>
+    <color name="snowden_surface">#151A2F</color>
+    <color name="snowden_inset">#101427</color>
+    <color name="snowden_border">#303A62</color>
+    <color name="snowden_accent">#9DDAFF</color>
+    <color name="snowden_ink">#F3F4FF</color>
+    <color name="snowden_muted">#ADB9D7</color>
+    <color name="snowden_error">#FFA4B7</color>
+</resources>
