@@ -326,7 +326,8 @@ object ChatGptCloudBridge {
                         contentType: String? = null, body: ByteArray? = null,
                         connectionFactory: ((URL, Boolean) -> HttpURLConnection)? = null,
                         traceSink: ((String) -> Unit)? = null,
-                        connectTimeoutMs: Int = 12_000, readTimeoutMs: Int = 35_000): HttpURLConnection {
+                        connectTimeoutMs: Int = 12_000, readTimeoutMs: Int = 35_000,
+                        turnDeadline: TurnHttpDeadline? = null): HttpURLConnection {
         val uri = URL(url)
         require(uri.protocol == "https" && (uri.host == "auth.openai.com" || uri.host == "api.openai.com"))
         require(uri.userInfo == null && uri.ref == null && uri.query == null && uri.port in listOf(-1,443))
@@ -363,8 +364,8 @@ object ChatGptCloudBridge {
             activeConnection.apply {
                 instanceFollowRedirects = false
                 requestMethod = method
-                connectTimeout = connectTimeoutMs
-                readTimeout = readTimeoutMs
+                connectTimeout = minOf(connectTimeoutMs, turnDeadline?.remainingMs() ?: connectTimeoutMs)
+                readTimeout = minOf(readTimeoutMs, turnDeadline?.remainingMs() ?: readTimeoutMs)
                 setRequestProperty("Accept", if (url.endsWith("/v1/responses")) "text/event-stream" else "application/json")
                 if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
                 if (contentType != null) setRequestProperty("Content-Type", contentType)
@@ -383,6 +384,7 @@ object ChatGptCloudBridge {
                 onFailure = { emit(it) }
             )
         } else newConnection() } catch (ex: Exception) { emit(ex); throw ex }
+        turnDeadline?.attach { conn.disconnect() }
         transportTraces[conn] = trace
         // The body is written ONCE. No retry of write/response/HTTP error.
         if (body != null) {
@@ -669,6 +671,7 @@ object ChatGptCloudBridge {
                                  stillNeeded: () -> Boolean = { true },
                                  reuseTurnModel: Boolean = false,
                                  timingKey: TurnTimingKey? = null,
+                                 deadline: TurnHttpDeadline? = null,
                                  completed: (CloudTextReply?, String?) -> Unit): Boolean {
         appContext = context.applicationContext
         if (prompt.isBlank() || prompt.length > 1600) {
@@ -681,12 +684,14 @@ object ChatGptCloudBridge {
         }
         val generation = operations.generation()
         val startedAt = SystemClock.elapsedRealtime()
+        val watchdog = deadline?.watch()
         Thread({
             var phase = ChatGptCloudStep.SESSION
             var reply: CloudTextReply? = null
             var failure: String? = null
             try {
                 if (!stillNeeded()) return@Thread
+                deadline?.remainingMs()
                 cloudDiagnostic(generation, "CLOUD_SESSION: проверяется сеанс")
                 val bearer = validAccessToken(context) {
                     phase = ChatGptCloudStep.REFRESH
@@ -694,6 +699,7 @@ object ChatGptCloudBridge {
                 }
                 check(generation == operations.generation()) { "Session changed" }
                 if (!stillNeeded()) return@Thread
+                deadline?.remainingMs()
                 val tokenReadyAt = SystemClock.elapsedRealtime()
                 phase = ChatGptCloudStep.MODELS
                 cloudDiagnostic(generation, "CLOUD_MODELS: загрузка моделей")
@@ -714,6 +720,7 @@ object ChatGptCloudBridge {
                     }
                 }
                 if (!stillNeeded()) return@Thread
+                deadline?.remainingMs()
                 val modelReadyAt = SystemClock.elapsedRealtime()
                 phase = ChatGptCloudStep.RESPONSES
                 cloudDiagnostic(generation, "CLOUD_RESPONSE: ожидается завершённый ответ")
@@ -728,13 +735,15 @@ object ChatGptCloudBridge {
                 val answer = if (lastModelsUsedDoh) {
                     val response = ChatGptDohTransport.call("https://api.openai.com/v1/responses",
                         "POST", bearer, "application/json", body.toString().toByteArray(Charsets.UTF_8),
-                        onFirstBodyByte = { mark(TurnTimingStage.FIRST_BYTE) })
+                        onFirstBodyByte = { mark(TurnTimingStage.FIRST_BYTE) },
+                        turnDeadline = deadline)
                     if (response.status !in 200..299)
                         throw classifiedHttpError(response.status, response.body, response.requestId)
                     java.io.BufferedReader(java.io.StringReader(response.body)).use(::readCompletedResponse)
                 } else {
                     val c = request("https://api.openai.com/v1/responses", "POST", bearer,
-                        "application/json", body.toString().toByteArray(Charsets.UTF_8))
+                        "application/json", body.toString().toByteArray(Charsets.UTF_8),
+                        turnDeadline = deadline)
                     try {
                         if (c.responseCode !in 200..299) throw httpError(c)
                         // Stamp the first actual body read, not response headers.
@@ -750,6 +759,7 @@ object ChatGptCloudBridge {
                         stream.bufferedReader(Charsets.UTF_8).use(::readCompletedResponse)
                     } finally { c.disconnect() }
                 }
+                deadline?.remainingMs()
                 if (generation == operations.generation()) {
                     val receivedAt = SystemClock.elapsedRealtime()
                     timingKey?.let { OnDeviceTurnTiming.ledger.mark(it, TurnTimingStage.RESPONSE, receivedAt) }
@@ -775,6 +785,8 @@ object ChatGptCloudBridge {
                     failure = diagnostic
                 }
             } finally {
+                watchdog?.cancel(false)
+                deadline?.cancel()
                 operations.finishRequest()
             }
             if (generation == operations.generation() && stillNeeded()) {
@@ -869,8 +881,14 @@ object ChatGptCloudBridge {
             report(T043GptDecisionContract.Review(false, "UNVERIFIED_OR_STALE_TURN"))
             return false
         }
+        val end = TurnHttpDeadline.end(observation.view.capturedAtMs,observation.timerRemainingMs)
+        if (end == null || end <= SystemClock.elapsedRealtime()) {
+            report(T043GptDecisionContract.Review(false,"TURN_REQUEST_EXPIRED"))
+            return false
+        }
+        val deadline = TurnHttpDeadline(end,{ SystemClock.elapsedRealtime() },stillNeeded)
         return requestModelText(context, prompt, stillNeeded = stillNeeded, reuseTurnModel = true,
-            timingKey = OnDeviceTurnTiming.key(observation)) { reply, error ->
+            timingKey = OnDeviceTurnTiming.key(observation), deadline = deadline) { reply, error ->
             OnDeviceGptDebugJournal.record(context,prompt,reply?.text,SystemClock.elapsedRealtime())
             if (reply == null) {
                 report(T043GptDecisionContract.Review(false, "CLOUD_FAILURE: ${error ?: "UNKNOWN"}"))

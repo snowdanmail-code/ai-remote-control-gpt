@@ -76,7 +76,8 @@ internal object ChatGptDohTransport {
         url: String, method: String, bearer: String? = null,
         contentType: String? = null, body: ByteArray? = null,
         maxBytes: Int = 1_000_000,
-        onFirstBodyByte: (() -> Unit)? = null
+        onFirstBodyByte: (() -> Unit)? = null,
+        turnDeadline: TurnHttpDeadline? = null
     ): Reply {
         val target = validateTarget(url)
         require(method == "GET" || method == "POST")
@@ -84,7 +85,9 @@ internal object ChatGptDohTransport {
         require(body == null || body.size < 128_000)
         require(maxBytes in 1..1_000_000)
 
+        turnDeadline?.remainingMs()
         val addresses = resolve(target.host)
+        val budget = turnDeadline?.remainingMs() ?: 50_000
         val pinnedDns = object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
                 if (hostname != target.host) throw UnknownHostException("Unexpected DNS hostname")
@@ -93,9 +96,9 @@ internal object ChatGptDohTransport {
         }
         val client = OkHttpClient.Builder()
             .dns(pinnedDns)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(35, TimeUnit.SECONDS)
-            .callTimeout(50, TimeUnit.SECONDS)
+            .connectTimeout(minOf(12_000,budget).toLong(), TimeUnit.MILLISECONDS)
+            .readTimeout(minOf(35_000,budget).toLong(), TimeUnit.MILLISECONDS)
+            .callTimeout(budget.toLong(), TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
             .followRedirects(false)
             .followSslRedirects(false)
@@ -110,7 +113,9 @@ internal object ChatGptDohTransport {
 
         // A POST is issued at most ONCE. Network errors after sending may
         // never trigger a second code/refresh/inference submission.
-        return client.newCall(builder.build()).execute().use { response ->
+        val call = client.newCall(builder.build())
+        turnDeadline?.attach { call.cancel() }
+        return call.execute().use { response ->
             val input = response.body?.byteStream()
             val output = ByteArrayOutputStream()
             if (input != null) {

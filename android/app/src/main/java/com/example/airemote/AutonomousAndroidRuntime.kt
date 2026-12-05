@@ -438,6 +438,7 @@ object OnDeviceAutonomousRuntime {
     private fun publishLoopResult(result: AutonomousLoopResult, now: Long) {
         if (result.state != AutoLoopState.WAITING_FOR_RESULT) pendingTurnObservation = null
         if (result.state == AutoLoopState.CONFIRMED) {
+            OnDeviceVerifiedGptTurnRequests.reset()
             if (screenArmed) screenSource.settled()
             identityBinding?.reset()
             turnTimeline.reset("Ход подтверждён; ожидание новых кадров")
