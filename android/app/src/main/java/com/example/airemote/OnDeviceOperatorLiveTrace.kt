@@ -128,6 +128,8 @@ object OnDeviceOperatorLiveTrace {
             ?: "Нет свежего активного хода", now)
         changed("Экранный результат", OnDeviceOneWinVisualEffects.observer.status(), now)
         changed("Поиск стола", "$lobbyPhase · ${lobbyStatus.message}", now)
+        // Scores are advisory and bounded; do not log raw OCR or popup text.
+        changed("Оценка столов", OnDeviceCashLobbySelection.tableScoreDiagnostics().take(800), now)
         if (lobbyStatus.phase == CashLobbySelectionPhase.WAITING_LOBBY)
             changed("Распознавание лобби", OnDeviceOneWinCashLobby.diagnosticStatus(), now)
         changed("Посадка", "$seatingPhase · ${seating.description}", now)

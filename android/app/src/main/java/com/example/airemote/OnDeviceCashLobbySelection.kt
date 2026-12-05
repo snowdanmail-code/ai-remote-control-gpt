@@ -92,6 +92,8 @@ object OnDeviceCashLobbySelection {
     @Volatile private var current = CashLobbySelectionStatus(
         CashLobbySelectionPhase.OFF, "Автоматический выбор стола выключен")
 
+    @Volatile private var lastTableScores = ""
+    fun tableScoreDiagnostics(): String = lastTableScores
     @Synchronized fun status() = current
     @Synchronized fun scanning(): Boolean = armed && !dispatched &&
         current.phase !in setOf(CashLobbySelectionPhase.OFF,
@@ -297,6 +299,15 @@ object OnDeviceCashLobbySelection {
             reset("Нет установленных лимитов фишек или активен STOP")
             return
         }
+        // Independent read-only scores do not grant entry or override existing limits.
+        val scores = LobbyTableScore.rank(lobby.tables.map { row ->
+            LobbyTableScore.Row(row.label,row.occupiedSeats,row.totalSeats,
+                row.smallBlindCents,row.bigBlindCents,row.minBuyInCents,row.maxBuyInCents,row.averagePotCents)
+        },limits.maxBigBlindCents)
+        lastTableScores = scores.joinToString("\n") { score ->
+            score.id + ": " + (score.score?.toString() ?: "REJECTED") +
+                " · " + score.reasons.joinToString(", ")
+        }.take(8192)
         val choice = OneWinCashLobbySelector.choose(lobby.tables, limits)
         if (!armed || dispatched || pending != null) {
             if (!armed && choice != null)
