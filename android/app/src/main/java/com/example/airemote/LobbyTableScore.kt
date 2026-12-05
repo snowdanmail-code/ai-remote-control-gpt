@@ -42,7 +42,7 @@ object LobbyTableScore {
         if (valid.isEmpty()) reasons.add("PROFILES_UNKNOWN")
         else {
             // Only table-bound, current samples may be supplied by caller.
-            add("PASSIVE_PROFILE",valid.sumOf { if (it.vpip-it.pfr >= 15 && it.aggressionPercent <= 30) 8 else 0 })
+            add("PASSIVE_PROFILE",valid.count { it.vpip-it.pfr >= 15 && it.aggressionPercent <= 30 }*8)
             add("AGGRESSIVE_PROFILE",-valid.count { it.aggressionPercent >= 60 }*8)
             val depths = valid.mapNotNull { it.stackBb?.takeIf { bb -> bb in 1..1000 } }
             if (depths.isNotEmpty()) add("OBSERVED_DEPTH",minOf(depths.sum()/depths.size,100)/10)
