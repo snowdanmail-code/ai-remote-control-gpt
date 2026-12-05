@@ -11,6 +11,7 @@ internal class ScreenPokerTurnSource {
     )
     private var prior: Evidence? = null
     private val equityCache = ScreenRangeEquityCache()
+    private var warmPrior: Pair<OcrFrameTicket, ScreenEquityScope>? = null
     private var lastClosed: OcrFrameTicket? = null
     private var closedFrames = 0
     private var serial = 0L
@@ -20,6 +21,7 @@ internal class ScreenPokerTurnSource {
     private var lastHole: List<String>? = null
 
     fun reset() {
+        warmPrior = null
         equityCache.reset()
         prior = null
         lastClosed = null
@@ -32,6 +34,7 @@ internal class ScreenPokerTurnSource {
     }
 
     fun pause() {
+        warmPrior = null
         equityCache.reset()
         prior = null
         lastClosed = null
@@ -39,6 +42,7 @@ internal class ScreenPokerTurnSource {
     }
 
     fun settled() {
+        warmPrior = null
         equityCache.reset()
         prior = null
         lastClosed = null
@@ -59,10 +63,21 @@ internal class ScreenPokerTurnSource {
             display.captureEpoch != ticket.captureEpoch ||
             ticket.capturedAtMs - display.capturedAtMs !in 0L..500L) {
             prior = null
+            warmPrior = null
             lastClosed = null
             closedFrames = 0
             return null
         }
+        // Precompute from independently repeated card/roster observations;
+        // this does not mark a turn verified and has no gesture authority.
+        val warm = precomputeScope(ticket,frame,reading,heroSeat,recordedHandId)
+        val beforeWarm = warmPrior
+        warmPrior = warm?.let { ticket to it }
+        if (warm != null && beforeWarm != null && beforeWarm.second == warm &&
+            beforeWarm.first.sameWindow(ticket) &&
+            ticket.frameSequence > beforeWarm.first.frameSequence &&
+            ticket.capturedAtMs - beforeWarm.first.capturedAtMs in 100L..2_800L)
+            equityCache.warm(warm,ticket.frameSequence)
         if (display.state == TurnDisplayState.WAITING || display.state == TurnDisplayState.PREACTION) {
             prior = null
             val last = lastClosed
@@ -143,13 +158,7 @@ internal class ScreenPokerTurnSource {
         val fingerprint = "${cards.hole}:${cards.community}:$pot:$cost:$wager:$dealer:${taps.keys.sortedBy { it.name }}"
         // Require a complete, consistent six-seat card-back map. Unknown seats,
         // ambiguous fold or all-in visuals must not be guessed as opponents.
-        val backs = reading.seatCardBacks.filterKeys { it != heroSeat }
-        val active = if (heroSeat != null && backs.size == 5 &&
-            backs.keys.all { it in 0..9 } &&
-            reading.actionBadges.none { (seat, action) ->
-                seat != heroSeat && ((action == SeatCueAction.FOLD && backs[seat] == true) ||
-                    action == SeatCueAction.ALL_IN)
-            }) backs.filterValues { it }.keys.toSet().takeIf { it.isNotEmpty() } else null
+        val active = completeScreenOpponentSet(heroSeat,reading.seatCardBacks,reading.actionBadges)
         val evidence = Evidence(ticket, "$handNumber:$fingerprint", seconds, active)
         prior = evidence
         if (old == null || !old.ticket.sameWindow(ticket) || old.fingerprint != evidence.fingerprint ||
@@ -174,6 +183,25 @@ internal class ScreenPokerTurnSource {
             screenDerived = true, screenHeroSeat = heroSeat, screenDealerSeat = dealer)
         val opponents = active?.takeIf { it == old.activeOpponents } ?: return observation
         return observation.copy(equityEvidence = equityCache.offer(observation, opponents))
+    }
+
+    private fun precomputeScope(ticket: OcrFrameTicket, frame: FrameInfo,
+        reading: T048Reading?, hero: Int?, handText: String?): ScreenEquityScope? {
+        val measured = reading?.takeIf { it.hasCurrentMeasurements &&
+            it.frameSequence == ticket.frameSequence } ?: return null
+        val seats = completeScreenOpponentSet(hero,measured.seatCardBacks,measured.actionBadges) ?: return null
+        val hand = handText?.toLongOrNull() ?: return null
+        val cards = frame.playerCardsAtCapture?.takeIf {
+            it.captureEpoch == ticket.captureEpoch &&
+                ticket.capturedAtMs - it.capturedAtMs in 0L..1_400L &&
+                it.minimumSimilarity >= .78 && it.hole.size == 2 &&
+                it.community.size in setOf(0,3,4,5) &&
+                (it.hole+it.community).distinct().size == it.hole.size+it.community.size
+        } ?: return null
+        val table = "screen-${ticket.captureEpoch}-${ticket.windowGeneration}"
+        return ScreenEquityScope(table,"$table-$hand",ticket.captureEpoch,
+            ticket.windowGeneration,ticket.sourcePackage,VerifiedDecisionCards(cards.hole.toList(),
+                cards.community.toList()),requireNotNull(hero),seats)
     }
 
     private fun OcrFrameTicket.sameWindow(other: OcrFrameTicket): Boolean =

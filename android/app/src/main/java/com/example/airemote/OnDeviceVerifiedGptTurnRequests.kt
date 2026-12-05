@@ -51,6 +51,14 @@ object OnDeviceVerifiedGptTurnRequests {
         val key = TurnKey(observation.tableId, observation.handId,
             observation.turnId, observation.view.captureEpoch, observation.windowGeneration)
         if (key == requested) return false
+        if (observation.screenDerived && observation.equityEvidence?.matches(observation) != true) {
+            val remaining = observation.timerRemainingMs?.minus(
+                android.os.SystemClock.elapsedRealtime() - observation.view.capturedAtMs)
+            lastReason = if (remaining != null && remaining > 3_000L)
+                "GPT: ждём модельную оценку equity и полный состав мест"
+            else "GPT: equity не готова в бюджете хода; запрос не отправлен"
+            return false
+        }
         val profiles = if (observation.screenDerived) emptyList()
             else OnDeviceOpponentAwareness.verifiedProfilesForTurn()
         // Session popup metrics are read-only and never a verified identity
