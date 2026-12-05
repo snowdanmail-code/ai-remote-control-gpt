@@ -6,9 +6,11 @@ package com.example.airemote
  */
 internal class ScreenPokerTurnSource {
     private data class Evidence(
-        val ticket: OcrFrameTicket, val fingerprint: String, val seconds: Long
+        val ticket: OcrFrameTicket, val fingerprint: String, val seconds: Long,
+        val activeOpponents: Set<Int>?
     )
     private var prior: Evidence? = null
+    private val equityCache = ScreenRangeEquityCache()
     private var lastClosed: OcrFrameTicket? = null
     private var closedFrames = 0
     private var serial = 0L
@@ -18,6 +20,7 @@ internal class ScreenPokerTurnSource {
     private var lastHole: List<String>? = null
 
     fun reset() {
+        equityCache.reset()
         prior = null
         lastClosed = null
         closedFrames = 0
@@ -29,12 +32,14 @@ internal class ScreenPokerTurnSource {
     }
 
     fun pause() {
+        equityCache.reset()
         prior = null
         lastClosed = null
         closedFrames = 0
     }
 
     fun settled() {
+        equityCache.reset()
         prior = null
         lastClosed = null
         closedFrames = 0
@@ -136,7 +141,16 @@ internal class ScreenPokerTurnSource {
             it.role == RealFieldRole.SEAT_DEALER && it.text.trim().uppercase() == "D"
         }?.seatIndex
         val fingerprint = "${cards.hole}:${cards.community}:$pot:$cost:$wager:$dealer:${taps.keys.sortedBy { it.name }}"
-        val evidence = Evidence(ticket, "$handNumber:$fingerprint", seconds)
+        // Require a complete, consistent six-seat card-back map. Unknown seats,
+        // ambiguous fold or all-in visuals must not be guessed as opponents.
+        val backs = reading.seatCardBacks.filterKeys { it != heroSeat }
+        val active = if (heroSeat != null && backs.size == 5 &&
+            backs.keys.all { it in 0..9 } &&
+            reading.actionBadges.none { (seat, action) ->
+                seat != heroSeat && ((action == SeatCueAction.FOLD && backs[seat] == true) ||
+                    action == SeatCueAction.ALL_IN)
+            }) backs.filterValues { it }.keys.toSet().takeIf { it.isNotEmpty() } else null
+        val evidence = Evidence(ticket, "$handNumber:$fingerprint", seconds, active)
         prior = evidence
         if (old == null || !old.ticket.sameWindow(ticket) || old.fingerprint != evidence.fingerprint ||
             ticket.frameSequence <= old.ticket.frameSequence ||
@@ -153,11 +167,13 @@ internal class ScreenPokerTurnSource {
             hand, fingerprint, true, true, true, true, taps.keys.toSet(),
             screenWager = wager, screenTurn = true)
         // One second accounts for integer countdown rounding before dispatch.
-        return AutonomousObservation(view, table, hand, "$table-$serial", ticket.sourcePackage,
+        val observation = AutonomousObservation(view, table, hand, "$table-$serial", ticket.sourcePackage,
             ticket.windowGeneration, true, true, stage, (seconds - 1L) * 1_000L,
             pot, cost, taps, selectedBetChips = amount, minVerifiedBetChips = amount,
             maxVerifiedBetChips = amount, independentlyMatchedCards = VerifiedDecisionCards(cards.hole, cards.community),
             screenDerived = true, screenHeroSeat = heroSeat, screenDealerSeat = dealer)
+        val opponents = active?.takeIf { it == old.activeOpponents } ?: return observation
+        return observation.copy(equityEvidence = equityCache.offer(observation, opponents))
     }
 
     private fun OcrFrameTicket.sameWindow(other: OcrFrameTicket): Boolean =

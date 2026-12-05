@@ -93,14 +93,16 @@ object T043GptDecisionContract {
                     observation.selectedBetChips, observation.minVerifiedBetChips, observation.maxVerifiedBetChips)))
                 .put("t", observation.timerRemainingMs ?: JSONObject.NULL)
                 .put("q", JSONArray(listOf(math.bestHand?.category?.name, math.bestHand?.tiebreak,
-                    math.potOddsRequiredEquity, trustedEquity?.potShare, trustedEquity?.provenance)))
+                    math.potOddsRequiredEquity, trustedEquity?.potShare, trustedEquity?.provenance,
+                    trustedEquity?.estimateKind, trustedEquity?.independentSampleCount,
+                    trustedEquity?.modelInputs?.opponents)))
                 .put("s", JSONArray(listOf(observation.screenHeroSeat, observation.screenDealerSeat)))
             view.screenWager?.let { data.put("w", JSONArray(listOf(it.committed, it.basis.name))) }
             if (encodedProfiles.isNotEmpty()) data.put("p", JSONArray(encodedProfiles))
             if (observedSeatActions.isNotEmpty()) data.put("b", JSONArray(observedSeatActions.toSortedMap()
                 .map { (seat, action) -> listOf(seat, action.name) }))
             val request = "NLHE chip units. c=2 hole then board; a=legal; m=pot,call,selected,min,max; " +
-                "t=ms; q=category,kickers,pot odds,equity,source; s=hero,button; w=committed,display basis; b=badges. " +
+                "t=ms; q=category,kickers,pot odds,equity,source,kind,samples,opponents; s=hero,button; w=committed,display basis; b=badges. " +
                 (if (encodedProfiles.isEmpty()) "" else
                     "p=seat,hands,raise,bet,call,check,fold,all-in,preflop raise,faced bet,fold/call/raise facing bet,style,street samples (P/F/T/R). " +
                         "Screen samples are partial. Adjust only to repeat evidence; otherwise baseline. ") +
@@ -115,8 +117,14 @@ object T043GptDecisionContract {
             .put("pot_odds_required_equity",
                 (if (turnContext == null) math.potOddsRequiredEquity
                  else turnContext.hand.potOddsRequiredEquity) ?: JSONObject.NULL)
-            .put("verified_pot_share_equity", trustedEquity?.potShare ?: JSONObject.NULL)
+            .put("verified_pot_share_equity", trustedEquity?.takeIf { it.modelInputs == null }?.potShare ?: JSONObject.NULL)
             .put("equity_basis", trustedEquity?.provenance ?: "UNKNOWN")
+        trustedEquity?.takeIf { it.modelInputs != null }?.let {
+            mathJson.put("model_estimate", it.potShare)
+                .put("equity_samples", it.independentSampleCount)
+                .put("range_source", it.modelInputs?.rangeSource?.name)
+                .put("opponents", it.modelInputs?.opponents)
+        }
 
         val packet = JSONObject()
             .put("schema", SCHEMA)

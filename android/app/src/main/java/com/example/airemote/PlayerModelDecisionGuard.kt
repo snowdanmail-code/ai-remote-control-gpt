@@ -52,7 +52,10 @@ data class ModelDecisionFrameContext(
         val maxAge = if (observation.screenDerived) SCREEN_REPLY_MAX_AGE_MS else FRAME_MAX_AGE_MS
         if (current.capturedAtMs <= capturedAtMs || current.capturedAtMs > nowMs ||
             nowMs - capturedAtMs > maxAge) return false
-        return current.copy(capturedAtMs = capturedAtMs) == this
+        // An estimate can finish after the request; absence of a sample was
+        // not a table fact. A present estimate still requires the same inputs.
+        return current.copy(capturedAtMs = capturedAtMs,
+            equity = if (equity == null && current.equity?.modelInputs != null) null else current.equity) == this
     }
 }
 

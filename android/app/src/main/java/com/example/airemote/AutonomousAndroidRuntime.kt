@@ -92,14 +92,17 @@ object OnDeviceAutonomousRuntime {
     }
 
     /**
-     * The project's primary strategy is ChatGPT-only. Unlike the old
-     * local-math adapter, missing/rejected cloud advice means NO decision,
-     * never a guessed or silent local fallback.
+     * GPT remains primary. A separately authorized chip session may use
+     * the conservative reserve only near the deadline. No bet/raise fallback.
      */
     @Synchronized fun ensureGptOnlyStrategy() {
         if (strategy == null && controller == null) strategy = ValidatedPlayerStrategy(
-            local = AutonomousStrategy { null }, proposals = modelProposals,
-            nowMs = { SystemClock.elapsedRealtime() })
+            local = DeadlineConservativeFallback(
+                nowMs = { SystemClock.elapsedRealtime() },
+                allowed = { obs -> obs.screenDerived &&
+                    LiveGamePermissionGate.permitsVirtualChipActions(
+                        obs.foregroundPackage, obs.view.captureEpoch) }),
+            proposals = modelProposals, nowMs = { SystemClock.elapsedRealtime() })
     }
 
     /** Queue model advice for a later independently verified observation. */

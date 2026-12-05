@@ -40,7 +40,9 @@ class VerifiedLocalStrategySourceTests(unittest.TestCase):
     def test_gpt_only_strategy_installed_without_auto_arming(self):
         self.assertIn('ensureGptOnlyStrategy()', self.activity)
         self.assertIn('strategy = ValidatedPlayerStrategy(', self.runtime)
-        self.assertIn('local = AutonomousStrategy { null }', self.runtime)
+        self.assertIn('local = DeadlineConservativeFallback(', self.runtime)
+        self.assertIn('LiveGamePermissionGate.permitsVirtualChipActions(', self.runtime)
+        self.assertIn('remaining !in 1_600L..3_000L', self.strategy)
         router = (SRC / 'ValidatedPlayerStrategy.kt').read_text()
         self.assertIn('return localDecision', router)
         self.assertIn('PlayerModelDecisionGuard.inspect', router)

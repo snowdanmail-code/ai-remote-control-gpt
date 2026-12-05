@@ -111,3 +111,40 @@ class VerifiedLocalPokerStrategy : AutonomousStrategy {
         return null
     }
 }
+
+/**
+ * Deadline-only reserve. Used in the explicitly authorized chip session.
+ * Never opens a sizing editor or selects a bet/raise. GPT has first opportunity.
+ */
+class DeadlineConservativeFallback(
+    private val nowMs: () -> Long,
+    private val allowed: (AutonomousObservation) -> Boolean
+) : AutonomousStrategy {
+    override fun decide(observation: AutonomousObservation): AutonomousDecision? {
+        if (!allowed(observation)) return null
+        val age = nowMs() - observation.view.capturedAtMs
+        val remaining = observation.timerRemainingMs?.minus(age) ?: return null
+        if (age !in 0L..1_000L || remaining !in 1_600L..3_000L ||
+            !observation.tableHandIndependentlyVerified || !observation.windowIndependentlyVerified ||
+            !observation.view.turnVerified || !observation.view.exactLabelsVerified ||
+            !observation.view.foregroundVerified || !observation.view.stageVerified) return null
+        val legal = observation.view.legalActions
+        val cost = observation.callChips ?: return null
+        val pot = observation.potChips ?: return null
+        if (cost == 0L && LiveAction.CHECK in legal)
+            return AutonomousDecision(LiveAction.CHECK, observation.turnId, "Fallback: free check")
+        if (cost <= 0L || pot < 0L) return null
+        val estimate = observation.equityEvidence?.takeIf { it.matches(observation) } ?: return null
+        // Sampling uncertainty is not range-model uncertainty. A margin is
+        // still needed; the reserve is not a solver or a guaranteed edge.
+        val margin = 0.06 + 1.96 * kotlin.math.sqrt(0.25 / estimate.independentSampleCount)
+        val required = PokerMath.potOddsRequiredEquity(pot, cost)
+        return when {
+            estimate.potShare >= required + margin && LiveAction.CALL in legal ->
+                AutonomousDecision(LiveAction.CALL, observation.turnId, "Fallback: estimated equity above odds")
+            estimate.potShare < required + margin && LiveAction.FOLD in legal ->
+                AutonomousDecision(LiveAction.FOLD, observation.turnId, "Fallback: conservative fold")
+            else -> null
+        }
+    }
+}
