@@ -17,7 +17,22 @@ enum class RangeEquityStop { COMPLETE, TIME_BUDGET, ATTEMPT_LIMIT, NO_LEGAL_RANG
 
 data class RangeEquityEstimate(val key: RangeEquityFrameKey, val seed: Int,
     val result: PokerMath.EquityResult?, val attempts: Int, val elapsedNanos: Long,
-    val stop: RangeEquityStop, val opponents: Int) {
+    val stop: RangeEquityStop, val opponents: Int,
+    val cards: VerifiedDecisionCards? = null,
+    val rangeSource: EquityRangeSource? = null,
+    val rangeFingerprint: String? = null) {
+    /** Only bind a computed result when the current input facts agree. */
+    fun bindModelEstimate(observation: AutonomousObservation): FrameBoundEquity? {
+        if (stop !in setOf(RangeEquityStop.COMPLETE, RangeEquityStop.TIME_BUDGET)) return null
+        val knownCards = cards ?: return null
+        val source = rangeSource ?: return null
+        val fingerprint = rangeFingerprint ?: return null
+        val pot = observation.potChips ?: return null
+        val estimate = asDiagnosticFrameBoundEquity()?.copy(
+            modelInputs = EquityModelInputs(knownCards, pot, source, fingerprint, opponents))
+        return estimate?.takeIf { it.matches(observation) }
+    }
+
     /** Local simulation is not externally attested equity. Never forge this flag. */
     fun asDiagnosticFrameBoundEquity(): FrameBoundEquity? = result?.let {
         FrameBoundEquity(key.handId, key.turnId, key.captureEpoch, key.frameSequence,
@@ -63,6 +78,15 @@ object RangeMonteCarloEquity {
                 Distribution(legal, cumulative)
             }
         }
+        val rangeSource = if (opponentRanges.all { it == null })
+            EquityRangeSource.UNIFORM_UNKNOWN else EquityRangeSource.EXPLICIT_WEIGHTED_HYPOTHESIS
+        val rangeText = opponentRanges.joinToString("|") { range ->
+            range?.map { c -> listOf(c.first.toString(), c.second.toString()).sorted()
+                .joinToString(":") + ":" + c.weight.toString() }?.sorted()?.joinToString(",") ?: "uniform"
+        }
+        val rangeFingerprint = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(rangeText.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+        val cards = VerifiedDecisionCards(hero.map(PokerCard::toString), board.map(PokerCard::toString))
         var attempts = 0
         var wins = 0
         var ties = 0
@@ -74,7 +98,7 @@ object RangeMonteCarloEquity {
             return RangeEquityEstimate(key, seed, if (n == 0) null else
                 PokerMath.EquityResult(wins.toDouble()/n, ties.toDouble()/n,
                     losses.toDouble()/n, share/n, n, false),
-                attempts, elapsed, reason, opponentRanges.size)
+                attempts, elapsed, reason, opponentRanges.size, cards, rangeSource, rangeFingerprint)
         }
         if (ranges.any { it != null && it.combos.isEmpty() }) return finish(RangeEquityStop.NO_LEGAL_RANGE)
         val rng = Random(seed)

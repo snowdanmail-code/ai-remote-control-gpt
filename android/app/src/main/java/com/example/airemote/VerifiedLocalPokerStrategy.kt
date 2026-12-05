@@ -6,6 +6,34 @@ package com.example.airemote
  * The caller must prove cards, observation identity and an independent equity
  * estimate on exactly this captured turn. No silent estimate from unknown hands.
  */
+/** The range is a declared hypothesis, not a verified hidden hand. */
+enum class EquityRangeSource { UNIFORM_UNKNOWN, EXPLICIT_WEIGHTED_HYPOTHESIS }
+
+data class EquityModelInputs(
+    val cards: VerifiedDecisionCards,
+    val potChips: Long,
+    val rangeSource: EquityRangeSource,
+    val rangeFingerprint: String,
+    val opponents: Int
+) {
+    fun matches(observation: AutonomousObservation): Boolean {
+        val actual = observation.independentlyMatchedCards ?: return false
+        fun canonical(values: List<String>) = values.map { PokerCard.parse(it).toString() }
+        return try {
+            val hole = canonical(actual.hole)
+            val board = canonical(actual.board)
+            observation.tableHandIndependentlyVerified && observation.windowIndependentlyVerified &&
+                observation.view.foregroundVerified && observation.view.stageVerified &&
+                observation.view.turnVerified && observation.view.exactLabelsVerified &&
+                hole.size == 2 && board.size in setOf(0, 3, 4, 5) &&
+                (hole + board).distinct().size == hole.size + board.size &&
+                cards == VerifiedDecisionCards(hole, board) &&
+                potChips >= 0 && potChips == observation.potChips &&
+                opponents in 1..5 && rangeFingerprint.matches(Regex("[0-9a-f]{64}"))
+        } catch (_: IllegalArgumentException) { false }
+    }
+}
+
 data class FrameBoundEquity(
     val handId: String,
     val turnId: String,
@@ -18,10 +46,17 @@ data class FrameBoundEquity(
     val externallyVerified: Boolean,
     val exactEnumeration: Boolean = false,
     /** Explicit model assumption: a signed input does not reveal hidden opponents. */
-    val provenance: String = "EXTERNALLY_VERIFIED_EQUITY"
+    val provenance: String = "EXTERNALLY_VERIFIED_EQUITY",
+    val modelInputs: EquityModelInputs? = null
 ) {
+    val estimateKind: String get() = if (modelInputs != null) "model_estimate" else "external_evidence"
+
     fun matches(observation: AutonomousObservation): Boolean =
-        externallyVerified && independentSampleCount >= (if (exactEnumeration) 1 else 200) &&
+        (if (modelInputs != null)
+            !exactEnumeration && provenance == "LOCAL_RANGE_MONTE_CARLO" &&
+                modelInputs.matches(observation)
+        else externallyVerified) &&
+            independentSampleCount >= (if (exactEnumeration) 1 else 200) &&
             potShare.isFinite() && potShare in 0.0..1.0 &&
             handId == observation.handId && turnId == observation.turnId &&
             captureEpoch == observation.view.captureEpoch &&

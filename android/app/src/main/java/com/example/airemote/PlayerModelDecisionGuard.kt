@@ -36,7 +36,13 @@ data class ModelDecisionFrameContext(
                 observation.selectedBetChips, observation.minVerifiedBetChips,
                 observation.maxVerifiedBetChips,
                 observation.equityEvidence?.takeIf { it.matches(observation) }
-                    ?.copy(frameSequence = 0L), view.screenWager,
+                    ?.let { evidence ->
+                        // A new Monte Carlo draw is not a changed table fact. Compare
+                        // its inputs/range identity, not its stochastic output.
+                        if (evidence.modelInputs != null)
+                            evidence.copy(frameSequence = 0L, potShare = 0.0, independentSampleCount = 0)
+                        else evidence.copy(frameSequence = 0L)
+                    }, view.screenWager,
                 observation.screenDealerSeat, observation.screenHeroSeat)
         }
     }

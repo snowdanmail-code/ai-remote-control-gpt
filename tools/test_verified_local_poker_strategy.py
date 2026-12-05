@@ -25,7 +25,12 @@ class VerifiedLocalStrategySourceTests(unittest.TestCase):
             self.assertIn(expected, self.strategy)
 
     def test_equity_not_guessed_from_unverified_cards(self):
-        self.assertIn('externallyVerified && independentSampleCount >= (if (exactEnumeration) 1 else 200)', self.strategy)
+        # Model estimates require verified INPUTS, not attested hidden cards.
+        self.assertIn('modelInputs.matches(observation)', self.strategy)
+        self.assertIn('else externallyVerified)', self.strategy)
+        self.assertIn('independentSampleCount >= (if (exactEnumeration) 1 else 200)', self.strategy)
+        self.assertIn('cards == VerifiedDecisionCards(hole, board)', self.strategy)
+        self.assertIn('potChips == observation.potChips', self.strategy)
         self.assertIn('if (equity == null)', self.strategy)
 
     def test_bet_bounds_required(self):
