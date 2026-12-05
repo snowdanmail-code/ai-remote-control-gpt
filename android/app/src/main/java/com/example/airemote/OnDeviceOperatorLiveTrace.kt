@@ -138,6 +138,24 @@ object OnDeviceOperatorLiveTrace {
         changed("Профили соперников", profilePhase, now)
         changed("Изучение соперников", studyPhase, now)
         changed("Наблюдения перед ходом", opponents, now)
+        // Only same-window, current-frame facts enter the compact view.
+        val frame = FrameStore.latest?.takeIf {
+            !stop && capture && !CaptureObservationMode.isSpectator() &&
+            origin?.safeForLocalDiagnostics == true &&
+            it.captureEpoch == FrameStore.captureEpoch &&
+            it.sourcePackage == origin?.observedPackage &&
+            it.windowGeneration == origin?.windowGeneration &&
+            now-it.capturedAtMs in 0L..2800L
+        }
+        val cards = frame?.playerCardsAtCapture?.takeIf {
+            it.captureEpoch == frame.captureEpoch &&
+            frame.capturedAtMs-it.capturedAtMs in 0L..1400L
+        }
+        val pot = FrameStore.lastSeatRound?.takeIf {
+            frame != null && it.frameSequence == frame.seq && it.hasCurrentMeasurements
+        }?.potMinor
+        val compact = ObservedTableFactsText.render(cards?.hole,cards?.community,pot,
+            frame != null && screenTurn != null, frame != null)
         val overview = resumeStatus + "\n" + "STOP: ${if (stop) "ДА" else "нет"} · " +
             "Кадры: ${FrameStore.receivedImages} · " +
             "Захват: ${if (capture) "да" else "нет"}\n" +
@@ -146,12 +164,8 @@ object OnDeviceOperatorLiveTrace {
             "Ход: ${short(cycle.stage.name + ": " + cycle.description, 135)}\n" +
             "Стол: ${lobbyPhase} · Место: ${seatingPhase} · " +
             "Профили: ${profilePhase} · Изучение: ${studyPhase}\n" +
-            "Соперники: $opponents"
+            "Соперники: $opponents" + (if (overlayEnabled(context)) "\n"+compact else "")
         val recent = timeline.toList().takeLast(limit.coerceIn(1, MAX_ENTRIES)).asReversed()
-        val compact = "Стол: ${short(lobbyPhase, 18)} · Место: ${short(seatingPhase, 22)}\n" +
-            "ИИ: ${short(autoLine, 65)}\n" +
-            "${short(gpt, 78)}\n" +
-            (recent.firstOrNull() ?: "Нет событий")
         return OperatorLiveSnapshot(overview, recent, compact)
     }
 }

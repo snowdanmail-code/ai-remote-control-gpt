@@ -221,13 +221,13 @@ class MainActivity : Activity() {
         status = TextView(this).apply { textSize = 16f; text = "Захват выключен"; content.addView(this) }
         content.addView(Button(this).apply {
             text = if (OnDeviceOperatorLiveTrace.overlayEnabled(this@MainActivity))
-                "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
-            else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
+                "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ФАКТОВ"
+            else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ФАКТОВ"
             setOnClickListener {
                 val enabled = !OnDeviceOperatorLiveTrace.overlayEnabled(this@MainActivity)
                 OnDeviceOperatorLiveTrace.setOverlayEnabled(this@MainActivity, enabled)
-                text = if (enabled) "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
-                    else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ПОВЕРХ ИГРЫ"
+                text = if (enabled) "ВЫКЛЮЧИТЬ МИНИ-ЖУРНАЛ ФАКТОВ"
+                    else "ПОКАЗЫВАТЬ МИНИ-ЖУРНАЛ ФАКТОВ"
             }
         })
         content.addView(Button(this).apply {

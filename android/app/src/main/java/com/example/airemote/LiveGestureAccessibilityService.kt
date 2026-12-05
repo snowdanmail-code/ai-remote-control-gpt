@@ -47,21 +47,10 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 FrameStore.windowOrigin?.safeForLocalDiagnostics == true) {
                 sampleNativeActions(root, foreground, now)
             } else OnDevicePlayerNativeControls.clear()
-            // Only show cards from a fresh PLAYER capture of the actual
-            // foreground window. Never display an old-hand preview as current.
-            val screenTrusted = !CaptureObservationMode.isSpectator() &&
-                !OperatorStopStore.isStopped(applicationContext) &&
-                FrameStore.isCapturing &&
-                root != null && foreground != null &&
-                foreground.packageName != packageName &&
-                foreground.packageName == FrameStore.windowOrigin?.observedPackage &&
-                FrameStore.windowOrigin?.safeForLocalDiagnostics == true
-            // Opt-in visual feedback; no touch interception or game authority.
-            if (screenTrusted && OnDeviceOperatorLiveTrace.overlayEnabled(applicationContext)) {
-                val dm = resources.displayMetrics
-                val summary = OnDeviceOperatorLiveTrace.snapshot(applicationContext, 3)
-                diagnosticOverlay.show(summary.compact, dm.widthPixels, dm.heightPixels)
-            } else diagnosticOverlay.hide()
+            // Full-display MediaProjection does not prove that an accessibility
+            // overlay is excluded. Do not put the diagnostic view into OCR pixels.
+            // The opt-in factual view is rendered in the operator's app instead.
+            diagnosticOverlay.hide()
             main.postDelayed(this, 350L)
         }
     }
