@@ -104,6 +104,11 @@ object OnDeviceOperatorLiveTrace {
         val capture = FrameStore.isCapturing
         val auto = OnDeviceAutonomousRuntime.status()
         val resumeStatus = CurrentGameStateText.describe(context, now)
+        val permissionStatus = SessionPermissionText.render(
+            stop, LiveGamePermissionGate.permitted(), capture,
+            LiveGamePermissionGate.packageName()?.let {
+                LiveGamePermissionGate.permitsVirtualChipActions(it, FrameStore.captureEpoch)
+            } == true, LiveForegroundProbe.connected())
         val cycle = OnDeviceAuthorizedPlayerCycle.status()
         val gpt = OnDeviceVerifiedGptTurnRequests.status()
         val opponents = OnDeviceVerifiedGptTurnRequests.opponentStatus()
@@ -120,6 +125,7 @@ object OnDeviceOperatorLiveTrace {
         changed("Захват", if (capture) "Активен" else "Неактивен", now)
         changed("AUTO", autoLine, now)
         changed("Состояние", resumeStatus, now)
+        changed("Разрешение сессии", permissionStatus, now)
         changed("GPT", gpt, now)
         changed("Задержки", OnDeviceTurnTiming.summary(), now)
         changed("Проверка хода", "${cycle.stage}: ${cycle.description}", now)
@@ -156,7 +162,7 @@ object OnDeviceOperatorLiveTrace {
         }?.potMinor
         val compact = ObservedTableFactsText.render(cards?.hole,cards?.community,pot,
             frame != null && screenTurn != null, frame != null)
-        val overview = resumeStatus + "\n" + "STOP: ${if (stop) "ДА" else "нет"} · " +
+        val overview = resumeStatus + "\n" + permissionStatus + "\n" + "STOP: ${if (stop) "ДА" else "нет"} · " +
             "Кадры: ${FrameStore.receivedImages} · " +
             "Захват: ${if (capture) "да" else "нет"}\n" +
             "ИИ: ${short(autoLine, 135)}\n" +
