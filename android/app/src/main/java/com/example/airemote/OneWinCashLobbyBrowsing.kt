@@ -37,7 +37,7 @@ object OneWinCashLobbySortParser {
         val nearLeft = lines.filter { line ->
             line.box.valid() && line.box.centerX() in 50..485 &&
                 line.box.centerY() in 145..460 &&
-                line.text.length in 3..58
+                line.text.length in 2..58
         }
         fun norm(raw: String) = raw.lowercase().trim().replace(spaces, " ")
         // Sparse text OCR sometimes divides a Russian label into separate
