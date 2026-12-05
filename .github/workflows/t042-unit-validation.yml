@@ -149,7 +149,7 @@ jobs:
           AI_REMOTE_SIGNING_STORE_PASSWORD: ${{ secrets.EXISTING_APK_STORE_PASSWORD }}
           AI_REMOTE_SIGNING_KEY_ALIAS: ${{ secrets.EXISTING_APK_KEY_ALIAS }}
           AI_REMOTE_SIGNING_KEY_PASSWORD: ${{ secrets.EXISTING_APK_KEY_PASSWORD }}
-        run: gradle --no-daemon :app:assembleDebug
+        run: bash ../tools/gradle_dependency_retry.sh gradle --no-daemon :app:assembleDebug
       - name: Verify signature, package, version, and integrity
         shell: bash
         run: |
@@ -182,7 +182,7 @@ jobs:
           AI_REMOTE_SIGNING_STORE_PASSWORD: ${{ secrets.EXISTING_APK_STORE_PASSWORD }}
           AI_REMOTE_SIGNING_KEY_ALIAS: ${{ secrets.EXISTING_APK_KEY_ALIAS }}
           AI_REMOTE_SIGNING_KEY_PASSWORD: ${{ secrets.EXISTING_APK_KEY_PASSWORD }}
-        run: gradle --no-daemon :app:assembleDebugAndroidTest
+        run: bash ../tools/gradle_dependency_retry.sh gradle --no-daemon :app:assembleDebugAndroidTest
       - name: Retrieve the previous compatible build for in-place upgrade
         uses: actions/download-artifact@v4
         with:
