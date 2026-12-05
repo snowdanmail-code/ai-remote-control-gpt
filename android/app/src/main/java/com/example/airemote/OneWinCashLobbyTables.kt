@@ -297,17 +297,18 @@ object OneWinCashLobbySelector {
      * Existing explicit buy-in ceiling remains an independent admission check.
      * No missing OCR value is converted to a valid amount.
      */
+    fun navigationScore(row: OneWinCashLobbyTable): LobbyTableScore.Result =
+        LobbyTableScore.evaluateNavigation(LobbyTableScore.Row(row.label,
+            row.occupiedSeats,row.totalSeats,row.smallBlindCents,row.bigBlindCents,
+            row.minBuyInCents,row.maxBuyInCents,row.averagePotCents))
+
     fun chooseRanked(tables: List<OneWinCashLobbyTable>,
                      limits: OneWinCashTableLimits?): OneWinLobbyTableChoice? {
         if (limits?.valid() != true) return null
         val candidates = tables.mapNotNull { row ->
-            // Keep the prior independent chip and table proof, not its old ranking.
-            val admitted = choose(listOf(row), limits) ?: return@mapNotNull null
-            val score = LobbyTableScore.evaluate(LobbyTableScore.Row(row.label,
-                row.occupiedSeats,row.totalSeats,row.smallBlindCents,row.bigBlindCents,
-                row.minBuyInCents,row.maxBuyInCents,row.averagePotCents),
-                limits.maxBigBlindCents).score ?: return@mapNotNull null
-            admitted to score
+            val score = navigationScore(row).score ?: return@mapNotNull null
+            // This cap is only used by the subsequent independent buy-in guard.
+            OneWinLobbyTableChoice(row,minOf(limits.maxBuyInCents,row.maxBuyInCents)) to score
         }
         if (candidates.isEmpty()) return null
         // Sparse statistics must not lead to additional scrolling.

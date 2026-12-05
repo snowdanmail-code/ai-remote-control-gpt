@@ -1046,10 +1046,8 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                     it.buyInOcrBox == ticket.anchor &&
                     it.label == ticket.tableName
             } ?: run { reject(); return@post }
-            if (matching.bigBlindCents > limits.maxBigBlindCents ||
-                matching.minBuyInCents > limits.maxBuyInCents ||
-                matching.occupiedSeats >= matching.totalSeats ||
-                ticket.permittedBuyInCapCents > limits.maxBuyInCents) {
+            if (OneWinCashLobbySelector.navigationScore(matching).score == null ||
+                ticket.permittedBuyInCapCents != minOf(limits.maxBuyInCents,matching.maxBuyInCents)) {
                 reject(); return@post
             }
             val origin = FrameStore.windowOrigin

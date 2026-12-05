@@ -43,6 +43,18 @@ class MainActivity : Activity() {
     private val cloudUiTick = object : Runnable {
         override fun run() {
             advanceGuidedLaunch()
+            if (guidedLaunch == null && !FrameStore.isCapturing &&
+                OnDeviceCaptureLifecycle.gate.mayRequestNewCapture() &&
+                !OperatorStopStore.isStopped(this@MainActivity)) {
+                CaptureEndNotice.takeRecovery(this@MainActivity)?.let { reason ->
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Захват прерван")
+                        .setMessage("$reason. Для восстановления выбери приложение и подтверди новый захват Android.")
+                        .setNegativeButton("Не сейчас",null)
+                        .setPositiveButton("Восстановить") { _, _ -> chooseLaunchTarget() }
+                        .show()
+                }
+            }
             val authorizing = ChatGptCloudBridge.isAuthorizing()
             cloudControls.forEach { it.isEnabled = !ChatGptCloudBridge.isBusy() }
             if (::cloudStatus.isInitialized && (authorizing || wasAuthorizing))
@@ -78,11 +90,13 @@ class MainActivity : Activity() {
                 val modelReady = cloudStatus.text.contains("облачный ИИ разрешён")
                 val ready = when {
                     FrameStore.isCapturing -> "Захват активен"
-                    !stopped -> "Сессия разрешена · захват выключен"
+                    !stopped -> "STOP выключен · захват выключен"
                     modelReady -> "Можно начать учебную сессию"
                     else -> "Для учебной сессии подключите ChatGPT"
                 }
-                if (readiness.text != ready) readiness.text = ready
+                val details = ready + "\n" + SessionPermissionText.current(this@MainActivity) +
+                    "\n" + CurrentGameStateText.seatingStatus()
+                if (readiness.text != details) readiness.text = details
                 snowdenCore.state = when {
                     OperatorStopStore.isStopped(this@MainActivity) -> SnowdenCoreView.State.STOPPED
                     ChatGptCloudBridge.isBusy() -> SnowdenCoreView.State.WORKING
@@ -1736,6 +1750,7 @@ class MainActivity : Activity() {
     }
 
     private fun stopCapture() {
+        CaptureEndNotice.record(this,CaptureEndCause.OPERATOR_STOP)
         OnDeviceCaptureLifecycle.gate.requestStop()
         OnDeviceAutonomousRuntime.stop("Оператор остановил захват")
         OnDeviceLiveActionControl.stop()
@@ -1752,6 +1767,7 @@ class MainActivity : Activity() {
     }
 
     private fun emergencyStop() {
+        CaptureEndNotice.record(this,CaptureEndCause.EMERGENCY_STOP)
         guidedLaunch = null
         OperatorStopStore.stop(this)
         OnDeviceRealFrameRegions.clear()

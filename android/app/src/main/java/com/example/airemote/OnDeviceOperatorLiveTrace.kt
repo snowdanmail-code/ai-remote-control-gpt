@@ -123,6 +123,7 @@ object OnDeviceOperatorLiveTrace {
         val autoLine = "${auto.state}: ${auto.explanation}"
         changed("STOP", if (stop) "Активен" else "Выключен", now)
         changed("Захват", if (capture) "Активен" else "Неактивен", now)
+        CaptureEndNotice.message(context)?.let { changed("Причина завершения захвата",it,now) }
         changed("AUTO", autoLine, now)
         changed("Состояние", resumeStatus, now)
         changed("Разрешение сессии", permissionStatus, now)
@@ -137,7 +138,8 @@ object OnDeviceOperatorLiveTrace {
         changed("Экранный результат", OnDeviceOneWinVisualEffects.observer.status(), now)
         changed("Поиск стола", "$lobbyPhase · ${lobbyStatus.message}", now)
         // Scores are advisory and bounded; do not log raw OCR or popup text.
-        changed("Оценка столов", OnDeviceCashLobbySelection.tableScoreDiagnostics().take(800), now)
+        OnDeviceCashLobbySelection.tableScoreDiagnostics().lineSequence().take(12)
+            .forEachIndexed { i, row -> changed("Стол OCR ${i+1}",row,now) }
         if (lobbyStatus.phase == CashLobbySelectionPhase.WAITING_LOBBY)
             changed("Распознавание лобби", OnDeviceOneWinCashLobby.diagnosticStatus(), now)
         changed("Посадка", "$seatingPhase · ${seating.description}", now)
@@ -162,7 +164,8 @@ object OnDeviceOperatorLiveTrace {
         }?.potMinor
         val compact = ObservedTableFactsText.render(cards?.hole,cards?.community,pot,
             frame != null && screenTurn != null, frame != null)
-        val overview = resumeStatus + "\n" + permissionStatus + "\n" + "STOP: ${if (stop) "ДА" else "нет"} · " +
+        val overview = resumeStatus + "\n" + permissionStatus + "\n" +
+            CurrentGameStateText.seatingStatus() + "\n" + "STOP: ${if (stop) "ДА" else "нет"} · " +
             "Кадры: ${FrameStore.receivedImages} · " +
             "Захват: ${if (capture) "да" else "нет"}\n" +
             "ИИ: ${short(autoLine, 135)}\n" +

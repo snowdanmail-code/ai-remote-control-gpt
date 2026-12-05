@@ -190,7 +190,8 @@ object OnDeviceCashLobbySelection {
         searchStartedAtMs = SystemClock.elapsedRealtime()
         val pages = context.getSharedPreferences("t043_onewin_cash_lobby_limits_v1", Context.MODE_PRIVATE)
             .getInt("max_scan_pages", DEFAULT_MAX_PAGES).coerceIn(1, 2)
-        pageTracker = OneWinCashLobbyBrowseTracker(pages - 1)
+        // Inspect up to two additional views after the initial view.
+        pageTracker = OneWinCashLobbyBrowseTracker(pages)
         // Do not open the dropdown just because the first page is inconclusive.
         // A menu already visible at startup may still be closed by the existing verified path.
         sortAttempted = true
@@ -273,7 +274,6 @@ object OnDeviceCashLobbySelection {
                             CashLobbySelectionPhase.WAITING_SORT_MENU,
                             "Меню сортировки нажато; ждём 2 совпадающих OCR-кадра")
                     OneWinCashLobbyNavAction.CHOOSE_STAKES_ASC -> {
-                        pageTracker.reset()
                         current = CashLobbySelectionStatus(
                             CashLobbySelectionPhase.WAITING_SORTED_LOBBY,
                             "Выбраны ставки по возрастанию; ждём обновления списка")
@@ -326,13 +326,17 @@ object OnDeviceCashLobbySelection {
             return
         }
         // Independent read-only scores do not grant entry or override existing limits.
-        val scores = LobbyTableScore.rank(lobby.tables.map { row ->
-            LobbyTableScore.Row(row.label,row.occupiedSeats,row.totalSeats,
-                row.smallBlindCents,row.bigBlindCents,row.minBuyInCents,row.maxBuyInCents,row.averagePotCents)
-        },limits.maxBigBlindCents)
-        lastTableScores = scores.joinToString("\n") { score ->
-            score.id + ": " + (score.score?.toString() ?: "REJECTED") +
-                " · " + score.reasons.joinToString(", ")
+        lastTableScores = lobby.visibleRows.joinToString("\n") { row ->
+            val score = OneWinCashLobbySelector.navigationScore(row)
+            val payment = listOfNotNull(
+                "BB>${limits.maxBigBlindCents}".takeIf { row.bigBlindCents > limits.maxBigBlindCents },
+                "MIN>${limits.maxBuyInCents}".takeIf { row.minBuyInCents > limits.maxBuyInCents }
+            ).joinToString(",").ifBlank { "OK" }
+            "${row.label}: SB/BB=${row.smallBlindCents}/${row.bigBlindCents} " +
+                "MIN/MAX=${row.minBuyInCents}/${row.maxBuyInCents} " +
+                "бай-ин:$payment; " +
+                (score.score?.let { "score=$it" } ?: "REJECTED ${score.reasons.firstOrNull()}") +
+                (if (row in lobby.tables) "" else "; OCR 2 кадра не подтверждены")
         }.take(8192)
         val choice = OneWinCashLobbySelector.chooseRanked(lobby.tables, limits)
         if (!armed || dispatched || pending != null) {
@@ -348,7 +352,6 @@ object OnDeviceCashLobbySelection {
         if (current.phase == CashLobbySelectionPhase.WAITING_SORTED_LOBBY) {
             if (lobby.capturedAtMs <= lastNavigationAtMs) return
             sorted = true
-            pageTracker.reset()
             current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY,
                 "Меню закрыто, начинаем сканирование по возрастанию ставок")
         }
@@ -371,11 +374,18 @@ object OnDeviceCashLobbySelection {
         }
         pageTracker.recordConfirmedPage(lobby.visibleRows)
         if (choice == null) {
+            if (!pageTracker.canSwipe() && !sorted && sortAttempted) {
+                // One bounded sort retry, without resetting the swipe budget.
+                sorted = true
+                submitNavigation(context, OneWinCashLobbyNavAction.OPEN_SORT,
+                    lobby.sourcePackage,lobby.captureEpoch,lobby.windowGeneration,lobby.confirmedAtMs)
+                return
+            }
             if (!pageTracker.canSwipe()) {
                 armed = false
                 current = CashLobbySelectionStatus(CashLobbySelectionPhase.SCAN_EXHAUSTED,
                     "Поиск завершён: ${pageTracker.distinctTablesSeen()} разных столов, " +
-                        "${pageTracker.swipesSent} свайпов, нет подтверждённых доступных столов в пределах разрешённых лимитов")
+                        "${pageTracker.swipesSent} свайпов, нет подтверждённых доступных строк; открой Кэш-Игры и проверь OCR")
                 return
             }
             pageBeforeSwipe = pageTracker.pageSignature(lobby.visibleRows)

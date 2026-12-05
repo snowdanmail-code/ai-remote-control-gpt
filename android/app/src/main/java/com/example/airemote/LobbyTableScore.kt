@@ -11,15 +11,22 @@ object LobbyTableScore {
     data class Result(val id: String, val score: Int?, val buyIn: Long?, val reasons: List<String>)
     const val DEFAULT_MAX_BB = 10_000L
 
-    fun evaluate(row: Row, maxBb: Long = DEFAULT_MAX_BB): Result {
+    fun evaluate(row: Row, maxBb: Long = DEFAULT_MAX_BB): Result =
+        evaluateInternal(row,maxBb)
+
+    /** Navigation ranking only; an independently checked buy-in remains required. */
+    fun evaluateNavigation(row: Row): Result = evaluateInternal(row,null)
+
+    private fun evaluateInternal(row: Row, maxBb: Long?): Result {
         fun reject(reason: String) = Result(row.id,null,null,listOf(reason))
         if (row.id.isBlank() || row.seats !in 2..10 || row.occupied !in 0..row.seats)
             return reject("INVALID_ROW")
-        if (maxBb !in 1..100_000 || row.sb <= 0 || row.bb <= row.sb ||
-            row.bb > maxBb || row.sb != (row.bb+1)/2)
+        if (row.sb <= 0 || row.bb <= row.sb) return reject("INVALID_BLIND_ORDER")
+        if (maxBb != null && (maxBb !in 1..100_000 || row.bb > maxBb ||
+                row.sb != row.bb/2 + row.bb%2))
             return reject("INVALID_OR_HIGH_BLINDS")
-        if (row.min <= 0 || row.max < row.min ||
-            row.min < row.bb || row.max > row.bb*1000)
+        if (row.min <= 0 || row.max < row.min || row.min < row.bb ||
+            (maxBb != null && row.max/row.bb > 1000))
             return reject("INVALID_BUY_IN_RANGE")
         if (row.occupied < 2) return reject("TOO_FEW_PLAYERS")
         if (row.occupied == row.seats) return reject("NO_VACANCY")
@@ -28,7 +35,7 @@ object LobbyTableScore {
         fun add(name: String, value: Int) { score += value; reasons.add("$name=$value") }
         add("OCCUPANCY",row.occupied*60/row.seats)
         add("VACANCIES",minOf(row.seats-row.occupied,2)*3)
-        val average = row.averagePot?.takeIf { it in 0..row.bb*1000 }
+        val average = row.averagePot?.takeIf { it >= 0 && it/row.bb <= 1000 }
         if (average != null) add("AVERAGE_POT_BB",minOf(average/row.bb,20).toInt())
         else reasons.add("AVERAGE_POT_UNKNOWN")
         val flop = row.flopPercent?.takeIf { it in 0..100 }

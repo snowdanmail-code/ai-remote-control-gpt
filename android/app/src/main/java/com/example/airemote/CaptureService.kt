@@ -54,6 +54,9 @@ class CaptureService : Service() {
     private val callback = object : MediaProjection.Callback() {
         override fun onStop() {
             if (closing) return
+            if (OperatorStopStore.isStopped(applicationContext))
+                CaptureEndNotice.record(applicationContext,CaptureEndCause.EMERGENCY_STOP)
+            else CaptureEndNotice.record(applicationContext,CaptureEndCause.PROJECTION_REVOKED)
             OnDeviceCaptureLifecycle.gate.requestStop()
             OnDeviceAutonomousRuntime.stop("MediaProjection остановлен")
             OnDeviceLiveActionControl.stop()
@@ -76,6 +79,7 @@ class CaptureService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 // Notification STOP is a durable stop, not merely a pause.
+                CaptureEndNotice.record(applicationContext,CaptureEndCause.NOTIFICATION_STOP)
                 OperatorStopStore.stop(this)
                 OnDeviceCaptureLifecycle.gate.requestStop()
                 OnDeviceAutonomousRuntime.stop("STOP захвата")
@@ -570,6 +574,7 @@ class CaptureService : Service() {
                 "Захват прерван до завершения запуска или после STOP"
             }
             FrameStore.captureError = ""
+            CaptureEndNotice.start(applicationContext)
             // A capture request can carry the existing session's target. The
             // selector still rechecks STOP, limits, package and current frames.
             val approvedLobbyPackage = intent.getStringExtra(EXTRA_APPROVED_LOBBY_PACKAGE)
@@ -581,6 +586,7 @@ class CaptureService : Service() {
             OnDeviceIncidentRecorder.record(applicationContext, IncidentCode.CAPTURE_STARTED,
                 captureEpoch = requestedEpoch)
         } catch (error: Exception) {
+            CaptureEndNotice.record(applicationContext,CaptureEndCause.START_ERROR)
             OnDeviceCaptureLifecycle.gate.requestStop()
             OnDeviceLiveActionControl.stop()
             FrameStore.captureError = error.message ?: "Ошибка MediaProjection"
@@ -609,7 +615,8 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
-        OnDeviceAutonomousRuntime.stop("Захват завершён")
+        CaptureEndNotice.recordUnexpectedDestroy(applicationContext)
+        OnDeviceAutonomousRuntime.stop(CaptureEndNotice.message(applicationContext) ?: "Захват завершён")
         OnDeviceIncidentRecorder.record(applicationContext, IncidentCode.CAPTURE_STOPPED)
         // Release the old projection completely before another start may begin.
         OnDeviceCaptureLifecycle.gate.requestStop()
