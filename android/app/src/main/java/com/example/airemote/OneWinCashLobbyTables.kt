@@ -292,6 +292,31 @@ object OneWinCashLobbySelector {
                                limits: OneWinCashTableLimits): Boolean =
         confirmedVacancies in 1..totalSeats && totalSeats - confirmedVacancies < limits.minOpponents
 
+    /**
+     * Rank eligible current rows, never use an off-screen coordinate.
+     * Existing explicit buy-in ceiling remains an independent admission check.
+     * No missing OCR value is converted to a valid amount.
+     */
+    fun chooseRanked(tables: List<OneWinCashLobbyTable>,
+                     limits: OneWinCashTableLimits?): OneWinLobbyTableChoice? {
+        if (limits?.valid() != true) return null
+        val candidates = tables.mapNotNull { row ->
+            // Keep the prior independent chip and table proof, not its old ranking.
+            val admitted = choose(listOf(row), limits) ?: return@mapNotNull null
+            val score = LobbyTableScore.evaluate(LobbyTableScore.Row(row.label,
+                row.occupiedSeats,row.totalSeats,row.smallBlindCents,row.bigBlindCents,
+                row.minBuyInCents,row.maxBuyInCents,row.averagePotCents),
+                limits.maxBigBlindCents).score ?: return@mapNotNull null
+            admitted to score
+        }
+        if (candidates.isEmpty()) return null
+        // Sparse statistics must not lead to additional scrolling.
+        if (candidates.none { it.first.table.averagePotCents != null })
+            return candidates.first().first
+        return candidates.sortedWith(compareByDescending<Pair<OneWinLobbyTableChoice,Int>> { it.second }
+            .thenBy { it.first.table.label }).first().first
+    }
+
     fun choose(tables: List<OneWinCashLobbyTable>,
                limits: OneWinCashTableLimits?): OneWinLobbyTableChoice? {
         if (limits?.valid() != true) return null

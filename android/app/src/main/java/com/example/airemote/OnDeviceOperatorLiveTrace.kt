@@ -103,6 +103,7 @@ object OnDeviceOperatorLiveTrace {
         val stop = OperatorStopStore.isStopped(context)
         val capture = FrameStore.isCapturing
         val auto = OnDeviceAutonomousRuntime.status()
+        val resumeStatus = CurrentGameStateText.describe(context, now)
         val cycle = OnDeviceAuthorizedPlayerCycle.status()
         val gpt = OnDeviceVerifiedGptTurnRequests.status()
         val opponents = OnDeviceVerifiedGptTurnRequests.opponentStatus()
@@ -118,6 +119,7 @@ object OnDeviceOperatorLiveTrace {
         changed("STOP", if (stop) "Активен" else "Выключен", now)
         changed("Захват", if (capture) "Активен" else "Неактивен", now)
         changed("AUTO", autoLine, now)
+        changed("Состояние", resumeStatus, now)
         changed("GPT", gpt, now)
         changed("Задержки", OnDeviceTurnTiming.summary(), now)
         changed("Проверка хода", "${cycle.stage}: ${cycle.description}", now)
@@ -136,7 +138,7 @@ object OnDeviceOperatorLiveTrace {
         changed("Профили соперников", profilePhase, now)
         changed("Изучение соперников", studyPhase, now)
         changed("Наблюдения перед ходом", opponents, now)
-        val overview = "STOP: ${if (stop) "ДА" else "нет"} · " +
+        val overview = resumeStatus + "\n" + "STOP: ${if (stop) "ДА" else "нет"} · " +
             "Кадры: ${FrameStore.receivedImages} · " +
             "Захват: ${if (capture) "да" else "нет"}\n" +
             "ИИ: ${short(autoLine, 135)}\n" +
