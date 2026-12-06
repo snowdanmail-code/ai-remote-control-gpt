@@ -40,5 +40,10 @@ class GradleDependencyRetryTest(unittest.TestCase):
         ]))
     def test_retries_are_bounded(self):
         self.assertEqual((17,3),self.run_case(["Could not resolve a:b:1"]*3))
+    def test_repository_access_denied_is_terminal(self):
+        self.assertEqual((17, 1), self.run_case([
+            "Could not resolve a:b:1. Received status code 403 from server: Forbidden",
+            "OK",
+        ]))
     def test_success_has_no_retry(self):
         self.assertEqual((0,1),self.run_case(["OK"]))

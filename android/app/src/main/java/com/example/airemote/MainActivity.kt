@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private data class GuidedLaunch(val target: LaunchTarget, val step: LaunchStep,
                                     val deadline: Long = 0, val stopRevision: Long = 0)
     private var guidedLaunch: GuidedLaunch? = null
+    private var recoveryTarget: LaunchTarget? = null
     private val ocrConsensus = OcrDiagnosticConsensus()
     private val identityGuard = TableHandIdentityGuard()
     private val notificationRequest = 502
@@ -48,11 +49,21 @@ class MainActivity : Activity() {
                 OnDeviceCaptureLifecycle.gate.mayRequestNewCapture() &&
                 !OperatorStopStore.isStopped(this@MainActivity)) {
                 CaptureEndNotice.takeRecovery(this@MainActivity)?.let { reason ->
+                    val stopRevision = OperatorStopStore.revision()
+                    val target = recoveryTarget
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Захват прерван")
-                        .setMessage("$reason. Для восстановления выбери приложение и подтверди новый захват Android.")
+                        .setMessage(if (target == null)
+                            "$reason. Выбери приложение и подтверди новый захват Android."
+                        else "$reason. Подтверди новый захват Android для ${target.label}.")
                         .setNegativeButton("Не сейчас",null)
-                        .setPositiveButton("Восстановить") { _, _ -> chooseLaunchTarget() }
+                        .setPositiveButton("Восстановить") { _, _ ->
+                            if (guidedLaunch != null || FrameStore.isCapturing ||
+                                OperatorStopStore.isStopped(this@MainActivity) ||
+                                stopRevision != OperatorStopStore.revision()) return@setPositiveButton
+                            if (target != null && LiveForegroundProbe.connected()) prepareGuidedCapture(target)
+                            else chooseLaunchTarget()
+                        }
                         .show()
                 }
             }
@@ -1542,6 +1553,7 @@ class MainActivity : Activity() {
         }
         try {
             startActivity(launch.target.intent)
+            recoveryTarget = launch.target
             status.text = "Открыто ${launch.target.label}. Для поиска стола нужен экран «Кэш-Игры»."
         } catch (_: android.content.ActivityNotFoundException) {
             stopCapture()
@@ -1556,6 +1568,7 @@ class MainActivity : Activity() {
             return
         }
         if (OperatorStopStore.isStopped(this)) { status.text = "СТОП: сначала разрешите новую сессию"; return }
+        recoveryTarget = null
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), notificationRequest)

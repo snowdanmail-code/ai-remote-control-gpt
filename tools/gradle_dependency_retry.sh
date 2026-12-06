@@ -16,6 +16,8 @@ for attempt in 1 2 3; do
   fi
   # A compile, unit-test or signing failure must not be retried as a network problem.
   if grep -Eiq '^e: |Compilation error|There were failing tests|tests? (completed, [1-9][0-9]* failed|failed)|Keystore was tampered|SigningConfig.*missing' "$log"; then exit "$result"; fi
+  # Repository authorization failures do not recover with backoff.
+  if grep -Eiq 'Received status code (401|403)(:|[[:space:]]|$)' "$log"; then exit "$result"; fi
   echo "Gradle dependency resolution failed; retry $attempt/2"
   sleep "$((attempt * 5))"
 done
