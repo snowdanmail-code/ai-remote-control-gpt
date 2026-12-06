@@ -252,5 +252,22 @@ jobs:
         shell: bash
         run: rm -f "$RUNNER_TEMP/previous-install.keystore"
 
+  verify-published-apk:
+    needs: signed-code114-candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download published APK and checksum
+        uses: actions/download-artifact@v4
+        with:
+          name: snowden-code114-android-test-apk
+      - name: Recompute SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=AI-Remote-Control-GPT-Operator-Console-Code114.apk
+          sha256sum --check --strict "$apk.sha256"
+          sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+
 # Candidate artifacts are for isolated device validation, not production release.
 
