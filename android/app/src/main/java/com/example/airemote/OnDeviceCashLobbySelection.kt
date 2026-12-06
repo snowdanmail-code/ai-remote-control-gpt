@@ -4,11 +4,10 @@ import android.content.Context
 import android.os.SystemClock
 
 /**
- * One guarded 1win lobby-row navigation per operator-armed capture session.
+ * Guarded 1win lobby-row navigation in an operator-armed capture session.
  *
- * It selects an already visible NL Hold'em cash-game table after BOTH:
- *   (a) two agreeing screen OCR observations; and
- *   (b) explicit persisted upper limits on blinds and buy-in.
+ * It selects a visible NL Hold'em row using two agreeing OCR observations.
+ * Persisted limits govern the later buy-in decision.
  *
  * It only presses the labelled table-entry control. It NEVER confirms a
  * buy-in, transfers a balance, chooses the actual stake or places a bet.
@@ -33,6 +32,7 @@ enum class CashLobbySelectionPhase {
 }
 
 enum class OneWinCashLobbyNavAction { OPEN_SORT, CHOOSE_STAKES_ASC, SWIPE_UP, SWIPE_DOWN }
+internal enum class CashLobbyEntrySubmission { BLOCKED, NOT_DISPATCHED, SUBMITTED }
 
 data class OneWinCashLobbyNavTicket(
     val action: OneWinCashLobbyNavAction,
@@ -81,6 +81,8 @@ object OnDeviceCashLobbySelection {
     private var dispatched = false
     private var pendingAutoContinuation = false
     private var pending: OneWinCashLobbyEntryTicket? = null
+    private val undispatchedTableNames = mutableSetOf<String>()
+    private var nextEntryAfterMs = -1L
     private var pendingNavigation: OneWinCashLobbyNavTicket? = null
     private var navSequence = 0L
     private var sorted = false
@@ -159,6 +161,8 @@ object OnDeviceCashLobbySelection {
         dispatched = false
         pendingAutoContinuation = false
         pending = null
+        undispatchedTableNames.clear()
+        nextEntryAfterMs = -1L
         pendingNavigation = null
         navSequence++
         searchStartedAtMs = 0L
@@ -183,6 +187,8 @@ object OnDeviceCashLobbySelection {
             OnDeviceOneWinPreSeatScanner.active() ||
             OnDeviceLiveActionControl.guard.hasUnconfirmedAction()) return false
         pending = null
+        undispatchedTableNames.clear()
+        nextEntryAfterMs = -1L
         pendingNavigation = null
         dispatched = false
         pendingAutoContinuation = false
@@ -338,7 +344,8 @@ object OnDeviceCashLobbySelection {
                 (score.score?.let { "score=$it" } ?: "REJECTED ${score.reasons.firstOrNull()}") +
                 (if (row in lobby.tables) "" else "; OCR 2 кадра не подтверждены")
         }.take(8192)
-        val choice = OneWinCashLobbySelector.chooseRanked(lobby.tables, limits)
+        val eligible = lobby.tables.filterNot { it.label.trim().lowercase() in undispatchedTableNames }
+        val choice = OneWinCashLobbySelector.chooseRanked(eligible, limits)
         if (!armed || dispatched || pending != null) {
             if (!armed && choice != null)
                 current = CashLobbySelectionStatus(CashLobbySelectionPhase.RECOMMENDED,
@@ -349,6 +356,7 @@ object OnDeviceCashLobbySelection {
         }
         if (pendingNavigation != null ||
             current.phase == CashLobbySelectionPhase.WAITING_SORT_MENU) return
+        if (lobby.capturedAtMs <= nextEntryAfterMs) return
         if (current.phase == CashLobbySelectionPhase.WAITING_SORTED_LOBBY) {
             if (lobby.capturedAtMs <= lastNavigationAtMs) return
             sorted = true
@@ -362,7 +370,8 @@ object OnDeviceCashLobbySelection {
                 "Получен новый участок списка после свайпа")
         }
         if (current.phase != CashLobbySelectionPhase.WAITING_LOBBY) return
-        if (choice == null && OneWinCashLobbySelector.chooseRanked(lobby.visibleRows, limits) != null) {
+        val visibleCandidates = lobby.visibleRows.filterNot { it.label.trim().lowercase() in undispatchedTableNames }
+        if (choice == null && OneWinCashLobbySelector.chooseRanked(visibleCandidates, limits) != null) {
             val since = awaitingRowSinceMs ?: lobby.confirmedAtMs.also { awaitingRowSinceMs = it }
             if (lobby.confirmedAtMs - since < 2_500L) {
                 current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY,
@@ -416,12 +425,22 @@ object OnDeviceCashLobbySelection {
                 "Служба Accessibility не подключена", choice)
             return
         }
-        service.offerOneWinCashLobbyEntry(ticket) { accepted ->
+        service.offerOneWinCashLobbyEntry(ticket) { submission ->
             synchronized(this) {
                 if (pending != ticket || !armed) return@synchronized
                 pending = null
+                if (submission == CashLobbyEntrySubmission.NOT_DISPATCHED) {
+                    undispatchedTableNames.add(ticket.tableName.trim().lowercase())
+                    nextEntryAfterMs = SystemClock.elapsedRealtime()
+                    awaitingRowSinceMs = null
+                    val reason = "Android не отправил жест входа в ${choice.table.label}; нужен свежий кадр лобби"
+                    OnDeviceAnalysisReport.event(context, "lobby", reason)
+                    current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY, reason)
+                    return@synchronized
+                }
                 dispatched = true
                 armed = false
+                val accepted = submission == CashLobbyEntrySubmission.SUBMITTED
                 val seatingStarted = accepted && OnDeviceOneWinPreSeatScanner.start(
                     context, chooseSeat = true, expectedTable = choice.table)
                 pendingAutoContinuation = seatingStarted

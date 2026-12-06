@@ -1023,10 +1023,10 @@ class LiveGestureAccessibilityService : AccessibilityService() {
     }
 
     internal fun offerOneWinCashLobbyEntry(
-        ticket: OneWinCashLobbyEntryTicket, onSubmitted: (Boolean) -> Unit
+        ticket: OneWinCashLobbyEntryTicket, onSubmitted: (CashLobbyEntrySubmission) -> Unit
     ) {
         main.post {
-            fun reject() { onSubmitted(false) }
+            fun reject() { onSubmitted(CashLobbyEntrySubmission.BLOCKED) }
             val now = SystemClock.elapsedRealtime()
             val lobby = OnDeviceOneWinCashLobby.latest()
             val limits = OneWinCashLobbyLimitsStore.read(applicationContext)
@@ -1100,7 +1100,8 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                     OnDeviceCashLobbySelection.reset("Вход в стол отменён Android")
                 }
             }, main)
-            onSubmitted(submitted)
+            onSubmitted(if (submitted) CashLobbyEntrySubmission.SUBMITTED
+                else CashLobbyEntrySubmission.NOT_DISPATCHED)
         }
     }
 
