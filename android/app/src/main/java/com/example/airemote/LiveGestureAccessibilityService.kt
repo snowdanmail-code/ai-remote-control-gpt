@@ -111,37 +111,20 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         } catch (_: Exception) { OnDevicePlayerNativeControls.clear() }
     }
 
+    private fun hasAuthorizedGameRoot(): Boolean {
+        val observedPackage = rootInActiveWindow?.packageName?.toString() ?: return false
+        return observedPackage == LiveGamePermissionGate.packageName()
+    }
+
+    private fun dispatchGameGesture(gesture: GestureDescription, callback: GestureResultCallback,
+                                    handler: Handler): Boolean =
+        hasAuthorizedGameRoot() && dispatchGesture(gesture, callback, handler)
+
     /**
      * Narrow production transport for zero-chip CHECK only. Independent from
      * external authenticated-hand dispatch and NEVER available for paid actions.
      * An OS callback is not proof the poker game accepted the move.
      */
-    private fun gameGestureSurfaceAllowed(): Boolean = runCatching {
-        val root = rootInActiveWindow ?: return false
-        if (root.packageName?.toString() != LiveGamePermissionGate.packageName()) return false
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        repeat(256) {
-            if (queue.isEmpty()) return true
-            val node = queue.removeFirst()
-            if (node.isVisibleToUser) {
-                val surface = listOfNotNull(node.text, node.contentDescription, node.viewIdResourceName)
-                    .firstNotNullOfOrNull(FinancialSurface::detect)
-                if (surface != null) {
-                    OnDeviceAnalysisReport.event(applicationContext, "gesture_blocked", surface.name)
-                    return false
-                }
-            }
-            if (node.childCount > 256 - queue.size) return false
-            for (index in 0 until node.childCount) node.getChild(index)?.let(queue::addLast)
-        }
-        queue.isEmpty()
-    }.getOrDefault(false)
-
-    private fun dispatchGameGesture(gesture: GestureDescription, callback: GestureResultCallback,
-                                    handler: Handler): Boolean =
-        gameGestureSurfaceAllowed() && dispatchGesture(gesture, callback, handler)
-
     private fun dispatchScopedLocalCheck(ticket: LocalCheckTicket) {
         val now = SystemClock.elapsedRealtime()
         val currentPackage = rootInActiveWindow?.packageName?.toString()
@@ -354,7 +337,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 return@post
             val confirmation = editor.consume(snapshot, pending?.id, now, deadline)
             if (editor.presetMismatch) {
-                if (gameGestureSurfaceAllowed()) OnDeviceAnalysisReport.editorFailure(applicationContext, snapshot)
+                if (hasAuthorizedGameRoot()) OnDeviceAnalysisReport.editorFailure(applicationContext, snapshot)
                 betEditor = null
                 return@post
             }
@@ -1135,7 +1118,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val gesturePath = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val description = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(gesturePath, 0, 65L)).build()
-            if (!gameGestureSurfaceAllowed()) { reject(); return@post }
+            if (!hasAuthorizedGameRoot()) { reject(); return@post }
             val submitted = dispatchGesture(description, object : GestureResultCallback() {
                 override fun onCancelled(gestureDescription: GestureDescription?) {
                     // A cancellation is NOT permission for an automatic retry.

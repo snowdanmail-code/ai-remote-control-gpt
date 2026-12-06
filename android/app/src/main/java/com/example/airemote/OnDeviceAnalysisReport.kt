@@ -28,7 +28,7 @@ internal object OnDeviceAnalysisReport {
         ring ?: AnalysisReportRing(File(context.applicationContext.filesDir,"analysis-report")).also { ring=it }
     }
     fun event(context: Context, kind: String, detail: String) {
-        if (kind !in setOf("state","stop","capture_end","capture_error","app_closed","equity","buyin","lobby","timing","ocr","gesture_blocked")) return
+        if (kind !in setOf("state","stop","capture_end","capture_error","app_closed","equity","buyin","lobby","timing","ocr")) return
         runCatching {
             store(context).append(JSONObject().put("elapsed_ms",SystemClock.elapsedRealtime())
                 .put("wall_ms",System.currentTimeMillis()).put("kind",kind)

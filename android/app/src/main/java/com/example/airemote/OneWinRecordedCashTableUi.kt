@@ -93,9 +93,6 @@ object OneWinRecordedCashTableUi {
     fun read(lines: List<PositionedOcrLine>): OneWinRecordedTableUiReading {
         if (lines.size !in 3..150) return OneWinRecordedTableUiReading(
             OneWinRecordedTablePanel.UNKNOWN, evidence = "Нет достоверных строк OCR")
-        if (lines.any { it.box.valid() && FinancialSurface.detect(it.text) != null })
-            return OneWinRecordedTableUiReading(OneWinRecordedTablePanel.UNKNOWN,
-                evidence = "Финансовая поверхность")
         val controls = bottom(lines)
         val editor = observedBetEditor(lines)
         if (editor != null) return OneWinRecordedTableUiReading(

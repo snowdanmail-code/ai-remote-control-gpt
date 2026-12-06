@@ -43,7 +43,7 @@ class OperatorAuthorizationSourceTest(unittest.TestCase):
         self.assertLess(guard, buy_in.index('reject(); return@post', guard))
         self.assertLess(buy_in.index('reject(); return@post', guard),
                         buy_in.index('dispatchGameGesture(gesture'))
-        self.assertIn('gameGestureSurfaceAllowed() && dispatchGesture(gesture, callback, handler)', service)
+        self.assertIn('hasAuthorizedGameRoot() && dispatchGesture(gesture, callback, handler)', service)
 
     def test_unattested_buy_in_does_not_block_observing_manual_seating(self):
         scanner = (BASE / 'OnDeviceOneWinPreSeatScanner.kt').read_text()
