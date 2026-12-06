@@ -124,8 +124,14 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         repeat(256) {
             if (queue.isEmpty()) return true
             val node = queue.removeFirst()
-            if (node.isVisibleToUser && listOfNotNull(node.text, node.contentDescription, node.viewIdResourceName)
-                    .any { FinancialSurface.detect(it) != null }) return false
+            if (node.isVisibleToUser) {
+                val surface = listOfNotNull(node.text, node.contentDescription, node.viewIdResourceName)
+                    .firstNotNullOfOrNull(FinancialSurface::detect)
+                if (surface != null) {
+                    OnDeviceAnalysisReport.event(applicationContext, "gesture_blocked", surface.name)
+                    return false
+                }
+            }
             if (node.childCount > 256 - queue.size) return false
             for (index in 0 until node.childCount) node.getChild(index)?.let(queue::addLast)
         }

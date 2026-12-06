@@ -28,7 +28,7 @@ internal object OnDeviceAnalysisReport {
         ring ?: AnalysisReportRing(File(context.applicationContext.filesDir,"analysis-report")).also { ring=it }
     }
     fun event(context: Context, kind: String, detail: String) {
-        if (kind !in setOf("state","stop","capture_end","capture_error","app_closed","equity","buyin","lobby","timing","ocr")) return
+        if (kind !in setOf("state","stop","capture_end","capture_error","app_closed","equity","buyin","lobby","timing","ocr","gesture_blocked")) return
         runCatching {
             store(context).append(JSONObject().put("elapsed_ms",SystemClock.elapsedRealtime())
                 .put("wall_ms",System.currentTimeMillis()).put("kind",kind)
@@ -81,8 +81,10 @@ internal object OnDeviceAnalysisReport {
         val app=context.applicationContext
         worker.execute {
             try {
+                val preSeat = OnDeviceOneWinPreSeatScanner.current()
                 val facts=CurrentGameStateText.describe(app,SystemClock.elapsedRealtime())+"\n"+
                     OnDeviceSessionPermissionText.current(app)+"\n"+CurrentGameStateText.seatingStatus()+"\n"+
+                    "Посадка: ${preSeat.phase} — ${preSeat.description}\n"+
                     "AUTO: "+OnDeviceAutonomousRuntime.status().state
                 val timing=OnDeviceTurnTiming.summary()
                 val rows=OnDeviceCashLobbySelection.tableScoreDiagnostics()
@@ -113,12 +115,16 @@ internal object OnDeviceAnalysisReport {
                 val info=app.packageManager.getPackageInfo(app.packageName,0)
                 val events = store(app).read().mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
                 val failureFrames = events.filter { it.optString("kind") == "failure_frame" }
+                val preSeat = OnDeviceOneWinPreSeatScanner.current()
                 val report=JSONObject().put("version",info.versionName)
                     .put("apk_sha256",hash(File(app.applicationInfo.sourceDir)))
                     .put("generated_at_ms",System.currentTimeMillis())
                     .put("permission",OnDeviceSessionPermissionText.current(app))
                     .put("state",CurrentGameStateText.describe(app,SystemClock.elapsedRealtime()))
                     .put("seating",CurrentGameStateText.seatingStatus())
+                    .put("seating_diagnostic", JSONObject()
+                        .put("phase", preSeat.phase.name)
+                        .put("reason", preSeat.description))
                     .put("capture_end",CaptureEndNotice.message(app) ?: JSONObject.NULL)
                     .put("incident_log",JSONObject(OnDeviceIncidentRecorder.exportReport(app)))
                     .put("round_review",OnDeviceRoundReview.summary(app))
