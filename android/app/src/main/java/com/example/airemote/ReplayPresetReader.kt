@@ -30,6 +30,18 @@ object ReplayPresetReader {
         ReplayWagerPreset.MAX to 490..690
     )
 
+    internal fun editorTargets(lines: List<PositionedOcrLine>): Map<ReplayWagerPreset, NormalizedTextBox> {
+        val bottom = lines.filter { it.box.valid() && it.box.centerY() in 902..995 }
+        val targets = bottom.mapNotNull { line ->
+            val preset = labels[line.text.trim().lowercase().trimEnd('.')] ?: return@mapNotNull null
+            val lane = lanes[preset] ?: return@mapNotNull null
+            if (line.box.centerX() !in lane || line.box.right > 665) return emptyMap()
+            preset to line.box
+        }
+        if (targets.size != lanes.size || targets.map { it.first }.toSet() != lanes.keys) return emptyMap()
+        return targets.toMap()
+    }
+
     fun read(tokens: List<ReplayPresetToken>): ReplayPresetPanel {
         val seen = linkedSetOf<ReplayWagerPreset>()
         var ambiguous = tokens.size > 150

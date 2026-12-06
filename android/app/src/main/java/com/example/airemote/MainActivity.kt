@@ -28,6 +28,7 @@ class MainActivity : Activity() {
                                     val deadline: Long = 0, val stopRevision: Long = 0)
     private var guidedLaunch: GuidedLaunch? = null
     private var recoveryTarget: LaunchTarget? = null
+    private var recoveryDialog: AlertDialog? = null
     private val ocrConsensus = OcrDiagnosticConsensus()
     private val identityGuard = TableHandIdentityGuard()
     private val notificationRequest = 502
@@ -45,26 +46,35 @@ class MainActivity : Activity() {
         override fun run() {
             advanceGuidedLaunch()
             OnDeviceAnalysisReport.sample(this@MainActivity)
-            if (guidedLaunch == null && !FrameStore.isCapturing &&
+            if (recoveryDialog == null && guidedLaunch == null && !FrameStore.isCapturing &&
                 OnDeviceCaptureLifecycle.gate.mayRequestNewCapture() &&
                 !OperatorStopStore.isStopped(this@MainActivity)) {
-                CaptureEndNotice.takeRecovery(this@MainActivity)?.let { reason ->
+                CaptureEndNotice.pendingRecovery(this@MainActivity)?.let { reason ->
                     val stopRevision = OperatorStopStore.revision()
                     val target = recoveryTarget
-                    AlertDialog.Builder(this@MainActivity)
+                    recoveryDialog = AlertDialog.Builder(this@MainActivity)
                         .setTitle("Захват прерван")
                         .setMessage(if (target == null)
-                            "$reason. Выбери приложение и подтверди новый захват Android."
+                            "$reason. Подтверди новый захват Android."
                         else "$reason. Подтверди новый захват Android для ${target.label}.")
-                        .setNegativeButton("Не сейчас",null)
+                        .setNegativeButton("Не сейчас") { _, _ -> CaptureEndNotice.acknowledgeRecovery(this@MainActivity) }
                         .setPositiveButton("Восстановить") { _, _ ->
                             if (guidedLaunch != null || FrameStore.isCapturing ||
                                 OperatorStopStore.isStopped(this@MainActivity) ||
                                 stopRevision != OperatorStopStore.revision()) return@setPositiveButton
+                            CaptureEndNotice.acknowledgeRecovery(this@MainActivity)
                             if (target != null && LiveForegroundProbe.connected()) prepareGuidedCapture(target)
-                            else chooseLaunchTarget()
+                            else if (target != null) chooseLaunchTarget()
+                            else {
+                                LiveGamePermissionGate.revoke()
+                                requestCapture()
+                            }
                         }
-                        .show()
+                        .setOnCancelListener { CaptureEndNotice.acknowledgeRecovery(this@MainActivity) }
+                        .create().also { dialog ->
+                            dialog.setOnDismissListener { recoveryDialog = null }
+                            dialog.show()
+                        }
                 }
             }
             val authorizing = ChatGptCloudBridge.isAuthorizing()
@@ -135,6 +145,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        recoveryTarget = savedInstanceState?.getString("capture_recovery_package")
+            ?.let { pkg -> captureLaunchTargets().singleOrNull { it.pkg == pkg } }
         AppVisibilityGate.onActivityVisible()
         // Persistent per-hand learning is local and available without Windows or cloud.
         OnDevicePostHandLearning.initialize(applicationContext)
@@ -1436,11 +1448,10 @@ class MainActivity : Activity() {
         } else "Не удалось сменить режим: STOP или захват активен."
     }
 
-    private fun chooseLaunchTarget() {
-        if (guidedLaunch != null) return
+    private fun captureLaunchTargets(): List<LaunchTarget> {
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         @Suppress("DEPRECATION")
-        val targets = packageManager.queryIntentActivities(launcher, 0).mapNotNull { resolved ->
+        return packageManager.queryIntentActivities(launcher, 0).mapNotNull { resolved ->
             val activity = resolved.activityInfo ?: return@mapNotNull null
             val pkg = activity.packageName
             val label = resolved.loadLabel(packageManager).toString()
@@ -1451,6 +1462,11 @@ class MainActivity : Activity() {
             LaunchTarget(label, pkg, Intent(launcher).setClassName(pkg, activity.name)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.distinctBy { it.pkg }.sortedBy { it.label.lowercase() }
+    }
+
+    private fun chooseLaunchTarget() {
+        if (guidedLaunch != null) return
+        val targets = captureLaunchTargets()
         if (targets.isEmpty()) {
             status.text = "Не найдено установленное приложение 1win."
             return
@@ -1885,6 +1901,16 @@ class MainActivity : Activity() {
                     })
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        recoveryTarget?.let { outState.putString("capture_recovery_package", it.pkg) }
+    }
+
+    override fun onDestroy() {
+        recoveryDialog?.dismiss()
+        super.onDestroy()
     }
 
     override fun onStart() {

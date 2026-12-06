@@ -116,6 +116,26 @@ class LiveGestureAccessibilityService : AccessibilityService() {
      * external authenticated-hand dispatch and NEVER available for paid actions.
      * An OS callback is not proof the poker game accepted the move.
      */
+    private fun gameGestureSurfaceAllowed(): Boolean = runCatching {
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != LiveGamePermissionGate.packageName()) return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        repeat(256) {
+            if (queue.isEmpty()) return true
+            val node = queue.removeFirst()
+            if (node.isVisibleToUser && listOfNotNull(node.text, node.contentDescription, node.viewIdResourceName)
+                    .any { FinancialSurface.detect(it) != null }) return false
+            if (node.childCount > 256 - queue.size) return false
+            for (index in 0 until node.childCount) node.getChild(index)?.let(queue::addLast)
+        }
+        queue.isEmpty()
+    }.getOrDefault(false)
+
+    private fun dispatchGameGesture(gesture: GestureDescription, callback: GestureResultCallback,
+                                    handler: Handler): Boolean =
+        gameGestureSurfaceAllowed() && dispatchGesture(gesture, callback, handler)
+
     private fun dispatchScopedLocalCheck(ticket: LocalCheckTicket) {
         val now = SystemClock.elapsedRealtime()
         val currentPackage = rootInActiveWindow?.packageName?.toString()
@@ -197,7 +217,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
-        val sent = dispatchGesture(gesture, object : GestureResultCallback() {
+        val sent = dispatchGameGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 // NEVER record success of the poker move on an OS callback.
                 OnDeviceIncidentRecorder.record(applicationContext,
@@ -326,8 +346,14 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val metrics = resources.displayMetrics
             if (metrics.widthPixels != editor.displayWidth || metrics.heightPixels != editor.displayHeight)
                 return@post
-            val target = editor.consume(snapshot, pending?.id, now, deadline) ?: return@post
-            betEditor = null
+            val confirmation = editor.consume(snapshot, pending?.id, now, deadline)
+            if (editor.presetMismatch) {
+                if (gameGestureSurfaceAllowed()) OnDeviceAnalysisReport.editorFailure(applicationContext, snapshot)
+                betEditor = null
+                return@post
+            }
+            val target = confirmation ?: editor.choosePreset(snapshot, pending?.id, now, deadline) ?: return@post
+            if (confirmation != null) betEditor = null
             val x = (target.centerX().toLong() * editor.displayWidth / 1000L).toFloat()
             val y = (target.centerY().toLong() * editor.displayHeight / 1000L).toFloat()
             val overlay = params
@@ -342,12 +368,21 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val path = Path().apply { moveTo(x, y) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
-            val submitted = dispatchGesture(gesture, object : GestureResultCallback() {
+            val submitted = dispatchGameGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if (confirmation == null && betEditor === editor)
+                        editor.presetCompleted(SystemClock.elapsedRealtime())
+                }
+
                 override fun onCancelled(gestureDescription: GestureDescription?) {
-                    OnDeviceAutonomousRuntime.stop("Android отменил подтверждение суммы")
+                    betEditor = null
+                    OnDeviceAutonomousRuntime.stop("Android отменил действие в редакторе ставки")
                 }
             }, main)
-            if (!submitted) OnDeviceAutonomousRuntime.stop("Android отклонил подтверждение суммы")
+            if (!submitted) {
+                betEditor = null
+                OnDeviceAutonomousRuntime.stop("Android отклонил действие в редакторе ставки")
+            }
         }
     }
 
@@ -421,7 +456,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
             val dispatchAt = SystemClock.elapsedRealtime()
-            val submitted = dispatchGesture(gesture, object : GestureResultCallback() {
+            val submitted = dispatchGameGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     if (command.verifiedWagerChips != null &&
                         OnDeviceLiveActionControl.guard.pendingCommandForEffect()?.id == command.id) {
@@ -535,7 +570,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
-            val submitted = dispatchGesture(gesture, object : GestureResultCallback() {
+            val submitted = dispatchGameGesture(gesture, object : GestureResultCallback() {
                 override fun onCancelled(gestureDescription: GestureDescription?) {
                     // Never resubmit blindly after a canceled/ambiguous gesture.
                     OnDeviceOpponentProfileSweep.reset("Навигационный жест отменён Android")
@@ -640,7 +675,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             fun finishOnce(ok: Boolean) {
                 if (!done) { done = true; finished(ok) }
             }
-            val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            val accepted = dispatchGameGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     finishOnce(!OperatorStopStore.isStopped(applicationContext))
                 }
@@ -750,7 +785,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val gesture = GestureDescription.Builder().addStroke(
                 GestureDescription.StrokeDescription(gesturePath, 0L, duration)
             ).build()
-            val sent = dispatchGesture(gesture, object : GestureResultCallback() {
+            val sent = dispatchGameGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     finishOnce(!OperatorStopStore.isStopped(applicationContext))
                 }
@@ -860,7 +895,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                     finished(ok)
                 }
             }
-            val submitted = dispatchGesture(gesture, object : GestureResultCallback() {
+            val submitted = dispatchGameGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     finishOnce(!OperatorStopStore.isStopped(applicationContext))
                 }
@@ -1010,7 +1045,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                     finished(result)
                 }
             }
-            val sent = dispatchGesture(gesture, object : GestureResultCallback() {
+            val sent = dispatchGameGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     finishOnce(!OperatorStopStore.isStopped(applicationContext))
                 }
@@ -1094,6 +1129,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val gesturePath = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val description = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(gesturePath, 0, 65L)).build()
+            if (!gameGestureSurfaceAllowed()) { reject(); return@post }
             val submitted = dispatchGesture(description, object : GestureResultCallback() {
                 override fun onCancelled(gestureDescription: GestureDescription?) {
                     // A cancellation is NOT permission for an automatic retry.

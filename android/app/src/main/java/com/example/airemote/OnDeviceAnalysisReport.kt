@@ -2,6 +2,12 @@ package com.example.airemote
 
 import android.content.Context
 import android.os.SystemClock
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Executors
@@ -9,7 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Always-on local diagnostics. Only allow-listed, bounded diagnostics are stored.
- * No network transmission. Export is explicit; no screenshots or credentials.
+ * No network transmission. Thumbnails are rendered from allowed game geometry, without screen pixels or text.
  */
 internal object OnDeviceAnalysisReport {
     private val worker=Executors.newSingleThreadExecutor()
@@ -29,6 +35,45 @@ internal object OnDeviceAnalysisReport {
                 .put("detail",detail.take(2000)).toString())
         }
     }
+    fun editorFailure(context: Context, snapshot: OneWinRecordedUiSnapshot) {
+        val panel = snapshot.reading
+        val confirm = panel.confirmationBox ?: return
+        if (panel.panel != OneWinRecordedTablePanel.BET_SIZE_EDITOR || !confirm.valid() ||
+            panel.presetTargets.size != 4 || panel.presetTargets.values.any { !it.valid() }) return
+        val epoch = snapshot.captureEpoch
+        val sequence = snapshot.frameSequence
+        val controls = panel.presetTargets.values.toList()
+        val app = context.applicationContext
+        worker.execute {
+            runCatching {
+                val bitmap = Bitmap.createBitmap(160, 48, Bitmap.Config.ARGB_8888)
+                try {
+                    val canvas = Canvas(bitmap)
+                    canvas.drawColor(Color.rgb(22, 25, 32))
+                    val paint = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 2f }
+                    fun draw(box: NormalizedTextBox, color: Int) {
+                        paint.color = color
+                        canvas.drawRect(box.left * .16f, (box.top - 880) * .4f,
+                            box.right * .16f, (box.bottom - 880) * .4f, paint)
+                    }
+                    controls.forEach { draw(it, Color.LTGRAY) }
+                    draw(confirm, Color.RED)
+                    val encoded = ByteArrayOutputStream().use { out ->
+                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+                        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    }
+                    store(app).append(JSONObject()
+                        .put("kind", "failure_frame")
+                        .put("surface", "verified_bet_editor_geometry")
+                        .put("reason", "PRESET_AMOUNT_MISMATCH")
+                        .put("capture_epoch", epoch).put("frame_sequence", sequence)
+                        .put("wall_ms", System.currentTimeMillis())
+                        .put("png_base64", encoded).toString())
+                } finally { bitmap.recycle() }
+            }
+        }
+    }
+
     @Synchronized fun sample(context: Context) {
         val now=SystemClock.elapsedRealtime()
         if (queued || now-lastSample<2000L) return
@@ -66,6 +111,8 @@ internal object OnDeviceAnalysisReport {
         worker.execute {
             done(runCatching {
                 val info=app.packageManager.getPackageInfo(app.packageName,0)
+                val events = store(app).read().mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
+                val failureFrames = events.filter { it.optString("kind") == "failure_frame" }
                 val report=JSONObject().put("version",info.versionName)
                     .put("apk_sha256",hash(File(app.applicationInfo.sourceDir)))
                     .put("generated_at_ms",System.currentTimeMillis())
@@ -76,11 +123,11 @@ internal object OnDeviceAnalysisReport {
                     .put("incident_log",JSONObject(OnDeviceIncidentRecorder.exportReport(app)))
                     .put("round_review",OnDeviceRoundReview.summary(app))
                     .put("turn_timing",OnDeviceTurnTiming.summary())
-                    .put("state_events",JSONArray(store(app).read().mapNotNull { runCatching { JSONObject(it) }.getOrNull() }))
+                    .put("state_events",JSONArray(events.filter { it.optString("kind") != "failure_frame" }))
                     .put("gpt_turns",JSONArray(OnDeviceGptDebugJournal.exportLines(app).mapNotNull { runCatching { JSONObject(it) }.getOrNull() }))
                     .put("ocr_diagnostic",OnDeviceOneWinCashLobby.diagnosticStatus())
                     .put("ocr_accuracy","UNKNOWN_NO_LABELLED_REFERENCE")
-                    .put("failure_frames","NOT_COLLECTED")
+                    .put("failure_frames", JSONArray(failureFrames.takeLast(12)))
                 val dir=File(app.cacheDir,"analysis-share").apply { mkdirs() }
                 val file=File(dir,"snowden-analysis.json")
                 val atomic=android.util.AtomicFile(file)

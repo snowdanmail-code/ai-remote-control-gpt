@@ -28,10 +28,12 @@ internal object CaptureEndNotice {
     @Synchronized fun recordUnexpectedDestroy(context: Context) {
         if (cause(context)==null) record(context,CaptureEndCause.SERVICE_DESTROYED)
     }
-    @Synchronized fun takeRecovery(context: Context): String? {
+    @Synchronized fun acknowledgeRecovery(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("pending", false).apply()
+    }
+    @Synchronized fun pendingRecovery(context: Context): String? {
         val prefs=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
         if (!prefs.getBoolean("pending",false)) return null
-        prefs.edit().putBoolean("pending",false).apply()
         return cause(context)?.takeIf { it.offerRecovery }?.label
     }
 }

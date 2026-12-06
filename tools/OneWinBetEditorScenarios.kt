@@ -47,6 +47,28 @@ object OneWinBetEditorScenarios {
         check(ScreenTablePause.detect(listOf(PositionedOcrLine("Переподключение", box))) == ScreenTablePause.RECONNECTING)
         check(LiveDispatchFreshness.verify(screenCommand.copy(verifiedWagerDeadlineMs = 2_220), 2_100,
             7, true, "game.example", "game.example", 9) == LiveDispatchCheck.TURN_EXPIRED)
+        val min = NormalizedTextBox(40, 928, 155, 965)
+        val max = NormalizedTextBox(510, 928, 650, 965)
+        val presetPanel = raised.copy(reading = raised.reading.copy(proposedStakeCents = 25,
+            presetTargets = mapOf(ReplayWagerPreset.MIN to min, ReplayWagerPreset.MAX to max)))
+        fun presetGate() = OneWinBetEditorContinuation(screenCommand, "game.example", 1080, 2340, 2_150)
+        val adjusted = presetGate()
+        check(adjusted.choosePreset(presetPanel, "cmd", 4_100, 7_000) == min)
+        check(adjusted.choosePreset(presetPanel, "cmd", 4_110, 7_000) == null)
+        check(adjusted.consume(raised, "cmd", 4_150, 7_000) == null)
+        adjusted.presetCompleted(4_175)
+        val fresh = raised.copy(frameSequence = 46, firstCapturedAtMs = 4_200,
+            latestCapturedAtMs = 4_850, confirmedAtMs = 4_900)
+        check(adjusted.consume(fresh.copy(firstCapturedAtMs = 4_175), "cmd", 4_910, 7_000) == null)
+        check(adjusted.consume(fresh, "cmd", 4_910, 7_000) == box)
+        val mismatch = presetGate()
+        check(mismatch.choosePreset(presetPanel.copy(reading = presetPanel.reading.copy(proposedStakeCents = 10)),
+            "cmd", 4_100, 7_000) == max)
+        mismatch.presetCompleted(4_175)
+        check(mismatch.consume(fresh.copy(reading = raised.reading.copy(proposedStakeCents = 21)),
+            "cmd", 4_910, 7_000) == null && mismatch.presetMismatch)
+        check(mismatch.consume(fresh, "cmd", 4_920, 7_000) == null)
+        check(presetGate().choosePreset(presetPanel, "cmd", 4_100, 5_699) == null)
         val fusion = T048SeatSignalFusion()
         fun stableFrame(seq: Long, time: Long) = T048SeatFrame(
             OcrFrameTicket(7, seq, time, "game.example", 9), 1080, 2340,
@@ -80,6 +102,28 @@ object OneWinBetEditorScenarios {
         check(capture(50, "101") == null)
         val first = requireNotNull(capture(51, "101"))
         check(first.handId.endsWith("-101"))
+        val manualActions = listOf(
+            OneWinRecordedActionLabel(OneWinRecordedAction.FOLD, box),
+            OneWinRecordedActionLabel(OneWinRecordedAction.CHECK, box))
+        val manualTime = first.view.capturedAtMs
+        val manualPanel = OneWinRecordedUiSnapshot(first.foregroundPackage, first.view.captureEpoch,
+            first.windowGeneration, first.view.frameSequence, manualTime,
+            OneWinRecordedTableUiReading(OneWinRecordedTablePanel.HERO_TURN, manualActions),
+            manualTime - 600L, manualTime)
+        check(ManualSeatedProof.matches(first, manualPanel, 100L, manualTime + 10L))
+        check(!ManualSeatedProof.matches(first, manualPanel, null, manualTime + 10L))
+        check(!ManualSeatedProof.matches(first, manualPanel.copy(windowGeneration = 10L), 100L, manualTime + 10L))
+        check(!ManualSeatedProof.matches(first, manualPanel, 100L, manualTime + 1_001L))
+        val row = OneWinCashLobbyTable("Alpha", 4, 6, 1, 2, 20, 100, null, box, 300)
+        val next = row.copy(label = "Beta")
+        val retry = CashLobbyEntryRetry()
+        check(!retry.record(CashLobbyEntrySubmission.SUBMITTED, row.label, 100))
+        check(!retry.record(CashLobbyEntrySubmission.BLOCKED, row.label, 100))
+        check(retry.record(CashLobbyEntrySubmission.NOT_DISPATCHED, row.label, 101))
+        check(!retry.fresh(101) && retry.fresh(102))
+        check(retry.candidates(listOf(row.copy(rowCenterY = 400), next)) == listOf(next))
+        retry.reset()
+        check(retry.candidates(listOf(row, next)) == listOf(row, next))
         source.settled()
         val flop = listOf("2h", "3s", "4d")
         check(capture(52, "101", flop) == null)

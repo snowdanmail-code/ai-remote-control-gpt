@@ -11,6 +11,8 @@ import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -221,6 +223,46 @@ class Code104LabDeviceTest {
         assertTrue("Screen capture must be off", !FrameStore.isCapturing)
         assertCompactConsole()
         withReboundAccessibility(context) { assertLabScenarios(context) }
+        assertCaptureRecoveryAfterRecreation(context)
+    }
+
+    private fun assertCaptureRecoveryAfterRecreation(context: Context) {
+        val automation = instrumentation.uiAutomation
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            automation.grantRuntimePermission(context.packageName, permission)
+        }
+        fun recoveryButton(): AccessibilityNodeInfo? =
+            automation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Восстановить")
+                ?.firstOrNull { it.isClickable && it.text?.toString().equals("Восстановить", ignoreCase = true) }
+
+        try {
+            assertTrue("Isolated recovery needs an operator-armed session", OperatorStopStore.armFromOperator(context))
+            CaptureEndNotice.record(context, CaptureEndCause.PROJECTION_REVOKED)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                assertTrue("Recovery is offered after projection revocation", await(5_000) { recoveryButton() != null })
+                scenario.recreate()
+                assertTrue("Recovery survives console recreation", await(5_000) { recoveryButton() != null })
+                assertTrue("Recovery button accepts a click",
+                    recoveryButton()?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
+                assertTrue("A fresh Android consent window opens", await(7_000) {
+                    val root = automation.rootInActiveWindow ?: return@await false
+                    val pkg = root.packageName?.toString()
+                    pkg == "com.android.systemui" || pkg?.contains("permissioncontroller") == true
+                })
+                assertTrue("Capture stays off before fresh consent", !FrameStore.isCapturing)
+                ParcelFileDescriptor.AutoCloseInputStream(
+                    automation.executeShellCommand("input keyevent KEYCODE_BACK")).use { it.readBytes() }
+                assertTrue("Cancel returns to the operator console", await(5_000) {
+                    automation.rootInActiveWindow?.packageName?.toString() == context.packageName
+                })
+                assertTrue("Cancelling Android consent keeps capture off", !FrameStore.isCapturing)
+            }
+        } finally {
+            CaptureEndNotice.acknowledgeRecovery(context)
+            OperatorStopStore.stop(context)
+        }
     }
 
     private fun assertLabScenarios(context: Context) {

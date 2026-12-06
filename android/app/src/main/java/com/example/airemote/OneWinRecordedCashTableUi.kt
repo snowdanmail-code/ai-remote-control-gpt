@@ -26,7 +26,8 @@ data class OneWinRecordedTableUiReading(
     val proposedStakeCents: Long? = null,
     val evidence: String = "",
     val confirmationBox: NormalizedTextBox? = null,
-    val wagerBasis: WagerDisplayBasis = WagerDisplayBasis.UNSPECIFIED
+    val wagerBasis: WagerDisplayBasis = WagerDisplayBasis.UNSPECIFIED,
+    val presetTargets: Map<ReplayWagerPreset, NormalizedTextBox> = emptyMap()
 ) {
     // Deliberately no gesture / transaction authority.
     val authorizesGesture: Boolean get() = false
@@ -92,13 +93,17 @@ object OneWinRecordedCashTableUi {
     fun read(lines: List<PositionedOcrLine>): OneWinRecordedTableUiReading {
         if (lines.size !in 3..150) return OneWinRecordedTableUiReading(
             OneWinRecordedTablePanel.UNKNOWN, evidence = "Нет достоверных строк OCR")
+        if (lines.any { it.box.valid() && FinancialSurface.detect(it.text) != null })
+            return OneWinRecordedTableUiReading(OneWinRecordedTablePanel.UNKNOWN,
+                evidence = "Финансовая поверхность")
         val controls = bottom(lines)
         val editor = observedBetEditor(lines)
         if (editor != null) return OneWinRecordedTableUiReading(
             OneWinRecordedTablePanel.BET_SIZE_EDITOR,
             proposedStakeCents = editor.first,
             evidence = "Мин / 1/2 / Банк / Макс / Подтвердить",
-            confirmationBox = editor.second, wagerBasis = editor.third)
+            confirmationBox = editor.second, wagerBasis = editor.third,
+            presetTargets = ReplayPresetReader.editorTargets(controls))
         // A partly recognized bet editor must NOT be mistaken for legal turn
         // actions (for example, its "Банк" and "Мин" are not bets).
         if (controls.any { clean(it.text).startsWith("подтвердить") ||
@@ -178,7 +183,11 @@ class OneWinRecordedTableUiConsistency(private val maxGapMs: Long = 5_000L) {
                 q.actions.map { it.action to it.amountCents } &&
             reading.proposedStakeCents == q.proposedStakeCents &&
             reading.wagerBasis == q.wagerBasis &&
-            sameConfirmationArea(reading.confirmationBox, q.confirmationBox)
+            sameConfirmationArea(reading.confirmationBox, q.confirmationBox) &&
+            reading.presetTargets.keys == q.presetTargets.keys &&
+            reading.presetTargets.all { (preset, area) ->
+                sameConfirmationArea(area, q.presetTargets[preset])
+            }
         last = ticket
         previous = reading
         return if (stable) reading else OneWinRecordedTableUiReading(
