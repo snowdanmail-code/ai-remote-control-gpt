@@ -4,9 +4,9 @@ internal enum class FinancialSurface {
     CASHIER, DEPOSIT, PAYMENT;
 
     companion object {
-        private val cashier = Regex("""(?iu)\b(?:касса|кассу|cashier|withdraw(?:al)?)\b""")
-        private val deposit = Regex("""(?iu)\b(?:пополнить(?:\s+(?:сч[её]т|баланс))?|пополнение|deposit|top[ -]?up)\b""")
-        private val payment = Regex("""(?iu)\b(?:плат[её]ж\w*|оплат\w*|payment\w*|pay now|cvv|cvc|card number|номер карты)\b""")
+        private val cashier = Regex("""(?iu)(?<![\p{L}\p{N}])(?:касса|кассу|cashier|withdraw(?:al)?)(?![\p{L}\p{N}])""")
+        private val deposit = Regex("""(?iu)(?<![\p{L}\p{N}])(?:пополнить(?:\s+(?:сч[её]т|баланс))?|пополнение|deposit|top[ -]?up)(?![\p{L}\p{N}])""")
+        private val payment = Regex("""(?iu)(?<![\p{L}\p{N}])(?:плат[её]ж\p{L}*|оплат\p{L}*|payment\p{L}*|pay now|cvv|cvc|card number|номер карты)(?![\p{L}\p{N}])""")
 
         fun detect(label: CharSequence): FinancialSurface? {
             val text = label.toString().replace('_', ' ')
