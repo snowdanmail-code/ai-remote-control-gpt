@@ -15,7 +15,7 @@ for attempt in 1 2 3; do
     exit "$result"
   fi
   # A compile, unit-test or signing failure must not be retried as a network problem.
-  if grep -Eiq '^e: |Compilation error|Execution failed for task .*testDebugUnitTest|Keystore was tampered|SigningConfig.*missing' "$log"; then exit "$result"; fi
+  if grep -Eiq '^e: |Compilation error|There were failing tests|tests? (completed, [1-9][0-9]* failed|failed)|Keystore was tampered|SigningConfig.*missing' "$log"; then exit "$result"; fi
   echo "Gradle dependency resolution failed; retry $attempt/2"
   sleep "$((attempt * 5))"
 done

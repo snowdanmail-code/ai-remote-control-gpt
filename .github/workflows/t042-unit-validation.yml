@@ -63,7 +63,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle --no-daemon :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin 2>&1 | tee ../artifacts/gradle-unit-tests.log
+          bash ../tools/gradle_dependency_retry.sh gradle --no-daemon :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin 2>&1 | tee ../artifacts/gradle-unit-tests.log
       - name: Preserve actual unit test evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -32,6 +32,12 @@ class GradleDependencyRetryTest(unittest.TestCase):
         self.assertEqual((0,2),self.run_case(["Could not find a:b:1","OK"]))
     def test_non_dependency_failure_is_terminal(self):
         self.assertEqual((17,1),self.run_case(["Compilation error","OK"]))
+    def test_android_unit_dependency_rate_limit_can_recover(self):
+        self.assertEqual((0, 2), self.run_case([
+            "Execution failed for task ':app:testDebugUnitTest'. "
+            "Could not resolve all files. Received status code 429: Too Many Requests",
+            "OK",
+        ]))
     def test_retries_are_bounded(self):
         self.assertEqual((17,3),self.run_case(["Could not resolve a:b:1"]*3))
     def test_success_has_no_retry(self):
