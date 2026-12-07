@@ -1053,8 +1053,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             fun reject() { onSubmitted(CashLobbyEntrySubmission.BLOCKED) }
             val now = SystemClock.elapsedRealtime()
             val lobby = OnDeviceOneWinCashLobby.latest()
-            val limits = OneWinCashLobbyLimitsStore.read(applicationContext)
-            if (lobby == null || limits?.valid() != true ||
+            if (lobby == null ||
                 !OnDeviceCashLobbySelection.latestTicketMatches(ticket, now) ||
                 OperatorStopStore.isStopped(applicationContext) ||
                 !LiveGamePermissionGate.permitted() ||
@@ -1070,8 +1069,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                     it.buyInOcrBox == ticket.anchor &&
                     it.label == ticket.tableName
             } ?: run { reject(); return@post }
-            if (OneWinCashLobbySelector.navigationScore(matching).score == null ||
-                ticket.permittedBuyInCapCents != minOf(limits.maxBuyInCents,matching.maxBuyInCents)) {
+            if (OneWinCashLobbySelector.navigationScore(matching).score == null) {
                 reject(); return@post
             }
             val origin = FrameStore.windowOrigin

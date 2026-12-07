@@ -295,52 +295,19 @@ class MainActivity : Activity() {
             OnDeviceRealFrameRegions.clear()
             status.text = "Калибровка удалена, распознавание мест сброшено"
         }
-        // Table selection is a separate pre-game step. Max blind/buy-in
-        // remain explicitly configured by the operator, never guessed from
-        // a bankroll screenshot or substituted by GPT.
-        label("1WIN — КЭШ-ИГРЫ: ВЫБОР СТОЛА ПО ЗАДАННЫМ ЛИМИТАМ")
-        val savedTableLimits = OneWinCashLobbyLimitsStore.read(this)
+        label("1WIN — КЭШ-ИГРЫ: АВТОВЫБОР СТОЛА")
         fun displayChipAmount(cents: Long): String =
             "${cents / 100}.${(cents % 100).toString().padStart(2, '0')}"
-        val maxBigBlindEntry = EditText(this).apply {
-            hint = "Максимальный большой блайнд, фишки"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
-                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            savedTableLimits?.let { setText(displayChipAmount(it.maxBigBlindCents)) }
-        }
-        advanced.addView(maxBigBlindEntry)
-        val maxBuyinEntry = EditText(this).apply {
-            hint = "Максимальный бай-ин, фишки"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
-                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            savedTableLimits?.let { setText(displayChipAmount(it.maxBuyInCents)) }
-        }
-        advanced.addView(maxBuyinEntry)
-        button("1WIN — СОХРАНИТЬ ЛИМИТЫ СТОЛОВ") {
-            if (OnDeviceCashLobbySelection.scanning() ||
-                OnDeviceOneWinPreSeatScanner.active()) {
-                status.text = "Во время поиска стола или бай-ина лимиты нельзя изменять"
-                return@button
-            }
-            val big = OneWinCashLobbyLimitsStore.parseChipLimit(maxBigBlindEntry.text.toString())
-            val buyin = OneWinCashLobbyLimitsStore.parseChipLimit(maxBuyinEntry.text.toString())
-            status.text = if (big != null && buyin != null &&
-                OneWinCashLobbyLimitsStore.save(this, big, buyin))
-                "Лимиты выбора столов сохранены. Большой блайнд не выше " +
-                    displayChipAmount(big) + " фиш., бай-ин не выше " + displayChipAmount(buyin) +
-                    " $. Выбор минимальной суммы доступен после включения посадки."
-            else "Неверные суммы. Укажите положительные суммы с точностью до сотых фишки."
-        }
-        button("1WIN — АВТОВЫБОР СТОЛА ПО ЛИМИТАМ") {
+        button("1WIN — АВТОВЫБОР СТОЛА") {
             val started = OnDeviceCashLobbySelection.start(this@MainActivity)
             status.text = if (started)
                 "Автовыбор включён. Откройте «Кэш-Игры» в 1win: " +
                     "ИИ распознает русское меню, установит «Ставки по возрастанию», " +
                     "при необходимости пролистает таблицу (до 18 свайпов) и откроет " +
-                    "подходящий стол в заданных лимитах. После посадки выбирает " +
+                    "подходящий стол. При посадке выбирает " +
                         "минимальную сумму. Для автоматического подтверждения нужен " +
                         "проверенный режим виртуальных фишек."
-            else "Не удалось запустить выбор стола: нужны сохранённые лимиты, " +
+            else "Не удалось запустить выбор стола: нужны " +
                 "активный захват, ARM, разрешение касаний и отсутствие другого игрового действия."
         }
         // T052: passive diagnostic with no auto-selection or touch actions.
@@ -368,8 +335,7 @@ class MainActivity : Activity() {
                 (state.recommended?.let {
                     "Выбор: ${it.table.label}, занято ${it.table.occupiedSeats}/${it.table.totalSeats}; " +
                     "блайнды ${displayChipAmount(it.table.smallBlindCents)} / ${displayChipAmount(it.table.bigBlindCents)} фиш., " +
-                    "вход ${displayChipAmount(it.table.minBuyInCents)}–${displayChipAmount(it.table.maxBuyInCents)} фиш., " +
-                    "разрешённый потолок бай-ина ${displayChipAmount(it.permittedBuyInCapCents)} фиш."
+                    "вход ${displayChipAmount(it.table.minBuyInCents)}–${displayChipAmount(it.table.maxBuyInCents)} фиш."
                 } ?: "Подтверждённой рекомендации пока нет")
         }
         label("ТЗ №044 — ПОСАДКА ЗА СТОЛ. До посадки ищем ВСЕ " +
@@ -425,7 +391,7 @@ class MainActivity : Activity() {
                         "; доступно: " + (it.availableCents?.let(::displayChipAmount) ?: "?") + " фиш." +
                         "; мин: " + (it.minimumCents?.let(::displayChipAmount) ?: "?") + " фиш." +
                         "; макс: " + (it.maximumCents?.let(::displayChipAmount) ?: "?") + " фиш." +
-                        "; в лимитах: " + step.withinConfiguredLimits
+                        "; окно подтверждено: " + step.buyInConfirmedByOcr
                 } ?: "")
         }
         button("1WIN — ОСТАНОВИТЬ ДИАГНОСТИКУ ПОСАДКИ") {
@@ -1189,7 +1155,7 @@ class MainActivity : Activity() {
             "Режим проекта: только виртуальные фишки, без пополнений и вывода.\n" +
             "Разрешайте управление, только если выбран именно 1win и правила " +
             "этой платформы допускают автоматизацию.\n\n" +
-            "После запуска захвата начнётся поиск стола по сохранённым лимитам. " +
+            "После запуска захвата начнётся поиск стола с минимальным бай-ином. " +
             "STOP остаётся доступным. Разрешение не заменяет " +
             "проверку карт, хода, размера ставки и точной кнопки. " +
             "Если здесь не 1win, сначала откройте 1win и вернитесь сюда за 20 секунд."
@@ -1223,8 +1189,6 @@ class MainActivity : Activity() {
                         activeCaptureEpoch = FrameStore.captureEpoch.takeIf { FrameStore.isCapturing })
                     status.text = if (!LiveGamePermissionGate.permitted()) {
                         "Разрешение не удалось включить"
-                    } else if (OneWinCashLobbyLimitsStore.read(this) == null) {
-                        "Разрешение получено. Для поиска стола сохрани лимиты."
                     } else if (!FrameStore.isCapturing) {
                         "Разрешение получено. Запусти захват и открой лобби 1win."
                     } else if (OnDeviceCashLobbySelection.start(this)) {
@@ -1478,36 +1442,11 @@ class MainActivity : Activity() {
     }
 
     private fun confirmGuidedLaunch(target: LaunchTarget) {
-        val limits = OneWinCashLobbyLimitsStore.read(this)
-        val form = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 0, 24, 0)
-        }
-        fun limitInput(hintText: String, cents: Long): EditText = EditText(this).apply {
-            hint = hintText
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
-                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText("${cents / 100}.${(cents % 100).toString().padStart(2, '0')}")
-            form.addView(this)
-        }
-        val blind = limitInput("Большой блайнд, максимум", limits?.maxBigBlindCents ?: 2L)
-        val buyIn = limitInput("Бай-ин, максимум", limits?.maxBuyInCents ?: 80L)
-        val dialog = AlertDialog.Builder(this).setTitle("Запуск · ${target.label}")
-            .setMessage("Подтверди, что выбранное приложение открыто для разрешённой автоматизации " +
-                "с условными фишками. Поиск стола начнётся в разделе «Кэш-Игры».")
-            .setView(form)
+        AlertDialog.Builder(this).setTitle("Запуск · ${target.label}")
+            .setMessage("Подтверди разрешённую автоматизацию с условными фишками. " +
+                "В разделе «Кэш-Игры» приложение выберет стол и выставит его минимальный бай-ин.")
             .setNegativeButton("Отмена", null)
-            .setPositiveButton("Запустить", null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val maximumBlind = OneWinCashLobbyLimitsStore.parseChipLimit(blind.text.toString())
-                val maximumBuyIn = OneWinCashLobbyLimitsStore.parseChipLimit(buyIn.text.toString())
-                if (maximumBlind == null || maximumBuyIn == null ||
-                    !OneWinCashLobbyLimitsStore.save(this, maximumBlind, maximumBuyIn)) {
-                    buyIn.error = "Проверь оба лимита. Формат: 0.80"
-                    return@setOnClickListener
-                }
-                dialog.dismiss()
+            .setPositiveButton("Запустить") { _, _ ->
                 if (!LiveForegroundProbe.connected()) {
                     guidedLaunch = GuidedLaunch(target, LaunchStep.ACCESSIBILITY)
                     status.text = "Включи службу AI Remote Control в специальных возможностях и вернись назад."
@@ -1515,9 +1454,7 @@ class MainActivity : Activity() {
                     startActivityForResult(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS),
                         guidedAccessibilityRequest)
                 } else prepareGuidedCapture(target)
-            }
-        }
-        dialog.show()
+            }.show()
     }
 
     private fun prepareGuidedCapture(target: LaunchTarget) {

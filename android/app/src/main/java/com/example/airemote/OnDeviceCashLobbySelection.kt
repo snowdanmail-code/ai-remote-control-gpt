@@ -7,7 +7,7 @@ import android.os.SystemClock
  * Guarded 1win lobby-row navigation in an operator-armed capture session.
  *
  * It selects a visible NL Hold'em row using two agreeing OCR observations.
- * Persisted limits govern the later buy-in decision.
+ * The buy-in handler independently confirms the table minimum.
  *
  * It only presses the labelled table-entry control. It NEVER confirms a
  * buy-in, transfers a balance, chooses the actual stake or places a bet.
@@ -21,8 +21,7 @@ data class OneWinCashLobbyEntryTicket(
     val windowGeneration: Long,
     val capturedAtMs: Long,
     val anchor: NormalizedTextBox,
-    val tableName: String,
-    val permittedBuyInCapCents: Long
+    val tableName: String
 )
 
 enum class CashLobbySelectionPhase {
@@ -47,33 +46,6 @@ data class CashLobbySelectionStatus(
     val message: String,
     val recommended: OneWinLobbyTableChoice? = null
 )
-
-object OneWinCashLobbyLimitsStore {
-    private const val PREFS = "t043_onewin_cash_lobby_limits_v1"
-    private const val MAX_BLIND = "max_blind_cents"
-    private const val MAX_BUYIN = "max_buyin_cents"
-
-    /** Never infer spending limits from balance or the current screenshot. */
-    fun read(context: Context): OneWinCashTableLimits? {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!prefs.contains(MAX_BLIND) || !prefs.contains(MAX_BUYIN)) return null
-        val result = OneWinCashTableLimits(prefs.getLong(MAX_BLIND, 0L),
-            prefs.getLong(MAX_BUYIN, 0L))
-        return result.takeIf { it.valid() }
-    }
-
-    fun save(context: Context, maxBigBlindCents: Long,
-             maxBuyInCents: Long): Boolean {
-        val limits = OneWinCashTableLimits(maxBigBlindCents, maxBuyInCents)
-        if (!limits.valid()) return false
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putLong(MAX_BLIND, maxBigBlindCents)
-            .putLong(MAX_BUYIN, maxBuyInCents).commit()
-    }
-
-    fun parseChipLimit(raw: String): Long? =
-        VirtualChipDisplayParser.parseHundredths(raw)
-}
 
 object OnDeviceCashLobbySelection {
     private var armed = false
@@ -178,7 +150,6 @@ object OnDeviceCashLobbySelection {
             OperatorStopStore.isStopped(context) ||
             !FrameStore.isCapturing || CaptureObservationMode.isSpectator() ||
             !LiveGamePermissionGate.permitted() ||
-            OneWinCashLobbyLimitsStore.read(context) == null ||
             LocalPlayerCheckPilot.isActive() ||
             OnDeviceOneWinTableAutoExit.active() ||
             OnDeviceOneWinPreSeatScanner.active() ||
@@ -322,26 +293,20 @@ object OnDeviceCashLobbySelection {
     }
 
     @Synchronized fun onConfirmed(context: Context, lobby: OneWinCashLobbySnapshot) {
-        val limits = OneWinCashLobbyLimitsStore.read(context)
-        if (OperatorStopStore.isStopped(context) || limits == null) {
-            reset("Нет установленных лимитов фишек или активен STOP")
+        if (OperatorStopStore.isStopped(context)) {
+            reset("Активен STOP")
             return
         }
-        // Independent read-only scores do not grant entry or override existing limits.
+        // Read-only scores never authorize entry.
         lastTableScores = lobby.visibleRows.joinToString("\n") { row ->
             val score = OneWinCashLobbySelector.navigationScore(row)
-            val payment = listOfNotNull(
-                "BB>${limits.maxBigBlindCents}".takeIf { row.bigBlindCents > limits.maxBigBlindCents },
-                "MIN>${limits.maxBuyInCents}".takeIf { row.minBuyInCents > limits.maxBuyInCents }
-            ).joinToString(",").ifBlank { "OK" }
             "${row.label}: SB/BB=${row.smallBlindCents}/${row.bigBlindCents} " +
                 "MIN/MAX=${row.minBuyInCents}/${row.maxBuyInCents} " +
-                "бай-ин:$payment; " +
                 (score.score?.let { "score=$it" } ?: "REJECTED ${score.reasons.firstOrNull()}") +
                 (if (row in lobby.tables) "" else "; OCR 2 кадра не подтверждены")
         }.take(8192)
         val eligible = entryRetry.candidates(lobby.tables)
-        val choice = OneWinCashLobbySelector.chooseRanked(eligible, limits)
+        val choice = OneWinCashLobbySelector.chooseRanked(eligible)
         if (!armed || dispatched || pending != null) {
             if (!armed && choice != null)
                 current = CashLobbySelectionStatus(CashLobbySelectionPhase.RECOMMENDED,
@@ -367,7 +332,7 @@ object OnDeviceCashLobbySelection {
         }
         if (current.phase != CashLobbySelectionPhase.WAITING_LOBBY) return
         val visibleCandidates = entryRetry.candidates(lobby.visibleRows)
-        if (choice == null && OneWinCashLobbySelector.chooseRanked(visibleCandidates, limits) != null) {
+        if (choice == null && OneWinCashLobbySelector.chooseRanked(visibleCandidates) != null) {
             val since = awaitingRowSinceMs ?: lobby.confirmedAtMs.also { awaitingRowSinceMs = it }
             if (lobby.confirmedAtMs - since < 2_500L) {
                 current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY,
@@ -408,8 +373,7 @@ object OnDeviceCashLobbySelection {
         val ticket = OneWinCashLobbyEntryTicket(
             choice.table.stableKey(), lobby.sourcePackage, lobby.captureEpoch,
             lobby.windowGeneration, lobby.confirmedAtMs,
-            choice.table.buyInOcrBox, choice.table.label,
-            choice.permittedBuyInCapCents)
+            choice.table.buyInOcrBox, choice.table.label)
         pending = ticket
         current = CashLobbySelectionStatus(CashLobbySelectionPhase.RECOMMENDED,
             "Выбран стол ${choice.table.label}; рейтинг и допустимость проверены; вход один раз",

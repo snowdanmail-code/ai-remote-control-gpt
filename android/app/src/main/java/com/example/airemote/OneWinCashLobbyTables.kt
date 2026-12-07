@@ -245,10 +245,12 @@ data class OneWinCashLobbyPage(
  * User-chosen financial exposure limits are REQUIRED even for an automated
  * lobby join. This selector never pays the buy-in or places a wager.
  */
+private const val DEFAULT_MIN_OPPONENTS = 4
+
 data class OneWinCashTableLimits(
     val maxBigBlindCents: Long,
     val maxBuyInCents: Long,
-    val minOpponents: Int = 4,
+    val minOpponents: Int = DEFAULT_MIN_OPPONENTS,
     val preferredOpponents: Int = 4
 ) {
     fun valid(): Boolean = maxBigBlindCents in 1..100_000 &&
@@ -290,11 +292,14 @@ object OneWinCashLobbySelector {
     /** Positive evidence of empty places can disprove the lobby's occupancy. */
     internal fun tooFewPlayers(totalSeats: Int, confirmedVacancies: Int,
                                limits: OneWinCashTableLimits): Boolean =
-        confirmedVacancies in 1..totalSeats && totalSeats - confirmedVacancies < limits.minOpponents
+        tooFewPlayers(totalSeats, confirmedVacancies, limits.minOpponents)
+
+    internal fun tooFewPlayers(totalSeats: Int, confirmedVacancies: Int,
+                               minOpponents: Int = DEFAULT_MIN_OPPONENTS): Boolean =
+        confirmedVacancies in 1..totalSeats && totalSeats - confirmedVacancies < minOpponents
 
     /**
      * Rank eligible current rows, never use an off-screen coordinate.
-     * Existing explicit buy-in ceiling remains an independent admission check.
      * No missing OCR value is converted to a valid amount.
      */
     fun navigationScore(row: OneWinCashLobbyTable): LobbyTableScore.Result =
@@ -305,10 +310,17 @@ object OneWinCashLobbySelector {
     fun chooseRanked(tables: List<OneWinCashLobbyTable>,
                      limits: OneWinCashTableLimits?): OneWinLobbyTableChoice? {
         if (limits?.valid() != true) return null
+        return rank(tables) { row -> minOf(limits.maxBuyInCents, row.maxBuyInCents) }
+    }
+
+    fun chooseRanked(tables: List<OneWinCashLobbyTable>): OneWinLobbyTableChoice? =
+        rank(tables) { it.maxBuyInCents }
+
+    private fun rank(tables: List<OneWinCashLobbyTable>,
+                     cap: (OneWinCashLobbyTable) -> Long): OneWinLobbyTableChoice? {
         val candidates = tables.mapNotNull { row ->
             val score = navigationScore(row).score ?: return@mapNotNull null
-            // This cap is only used by the subsequent independent buy-in guard.
-            OneWinLobbyTableChoice(row,minOf(limits.maxBuyInCents,row.maxBuyInCents)) to score
+            OneWinLobbyTableChoice(row, cap(row)) to score
         }
         if (candidates.isEmpty()) return null
         // Sparse statistics must not lead to additional scrolling.

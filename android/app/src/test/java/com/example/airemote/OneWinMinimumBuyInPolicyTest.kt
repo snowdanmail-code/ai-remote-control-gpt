@@ -153,4 +153,19 @@ class OneWinMinimumBuyInPolicyTest {
         assertEquals(box(65,305,210,26),parsed.minButtonBox)
         assertEquals(160L,parsed.minimumCents)
     }
+
+    @Test fun uncappedSeatingUsesOnlyTheVerifiedMinimum() {
+        val openDialog = reading(value = 800L, debit = 800L, minimum = 800L, available = 5960L)
+            .copy(smallBlindCents = 10L, bigBlindCents = 20L, maximumCents = 2000L)
+        val decision = OneWinMinimumBuyInPolicy.evaluate(openDialog, false)
+        assertEquals(OneWinMinBuyInStep.PRESS_OK, decision.step)
+        assertEquals(800L, decision.amountCents)
+        assertEquals(OneWinMinBuyInStep.PRESS_MIN,
+            OneWinMinimumBuyInPolicy.evaluate(openDialog.copy(inputCents = 1000L, debitCents = 1000L), false).step)
+        assertEquals(OneWinMinBuyInStep.RECHECK_OCR,
+            OneWinMinimumBuyInPolicy.evaluate(openDialog.copy(debitCents = 801L), false).step)
+        assertEquals(OneWinMinBuyInStep.RECHECK_OCR,
+            OneWinMinimumBuyInPolicy.evaluate(openDialog.copy(availableCents = 799L), false).step)
+    }
+
 }
