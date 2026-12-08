@@ -81,12 +81,17 @@ class VerifiedTurnBinding(
             prior = proof
             return TurnBindingResult(TurnBindingStatus.WAITING, "Need a second independent frame")
         }
+        // A game-effect ticket already binds two fresh post-action receipts.
+        // LiveGameActionGuard validates it against the dispatched command and
+        // its deadline. The pre-action frame gap only applies to turn evidence.
+        val hasEffectTicket = awaitingAuthenticatedEffect && view.verifiedEffectTicket != null
         if (proof.packageName != old.packageName || proof.tableId != old.tableId ||
             proof.handId != old.handId || proof.turnId != old.turnId ||
             proof.epoch != old.epoch || proof.windowGeneration != old.windowGeneration ||
             proof.providerId != old.providerId || proof.proofId == old.proofId ||
             proof.frameSequence <= old.frameSequence || proof.capturedAtMs <= old.capturedAtMs ||
-            proof.capturedAtMs - old.capturedAtMs > maxGapMs) return reject("Identity changed or replayed proof")
+            (!hasEffectTicket && proof.capturedAtMs - old.capturedAtMs > maxGapMs))
+            return reject("Identity changed or replayed proof")
         prior = proof
         return TurnBindingResult(TurnBindingStatus.CONSISTENT_READ_ONLY,
             "Two authenticated proofs match; action legality remains separate",
@@ -130,7 +135,10 @@ object VerifiedScreenProjection {
         fun y(n: Int): Int = viewport.contentTop + (n.toLong() * viewport.contentHeight / 1000L).toInt()
         val b = cue.measuredButton
         val left = x(b.left); val right = x(b.right)
-        val top = y(b.top); val bottom = y(b.bottom)
+        val top = y(b.top)
+        // Keep the usable interior of the measured button above Android's
+        // navigation gesture area. The transport's exclusion is unchanged.
+        val bottom = minOf(y(b.bottom), (viewport.displayHeight * 0.975).toInt())
         if (right <= left || bottom <= top) return null
         val area = VerifiedTapArea(left, top, right, bottom,
             (left + right) / 2, (top + bottom) / 2,

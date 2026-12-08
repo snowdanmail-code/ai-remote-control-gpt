@@ -16,6 +16,8 @@ object T051LabSession {
     private var destination: Rect? = null
     private var registeredToken = -1L
     private var registeredAtMs = 0L
+    private var dispatchedAtUptime = -1L
+    private var receivedDownTime = -1L
 
     @Synchronized fun onVisible() { visible = true }
 
@@ -23,6 +25,8 @@ object T051LabSession {
         visible = false
         destination = null
         registeredToken = -1L
+        dispatchedAtUptime = -1L
+        receivedDownTime = -1L
         machine.stop()
     }
 
@@ -33,6 +37,8 @@ object T051LabSession {
         destination = Rect(area)
         registeredToken = token
         registeredAtMs = SystemClock.elapsedRealtime()
+        dispatchedAtUptime = -1L
+        receivedDownTime = -1L
         return true
     }
 
@@ -56,8 +62,28 @@ object T051LabSession {
         return null
     }
 
-    /** Receipt is triggered by the local test Button's own onClick listener. */
-    @Synchronized fun buttonPressed(context: Context): Boolean =
-        visible && OperatorStopStore.isStopped(context) && !FrameStore.isCapturing &&
-            machine.appReceipt(machine.currentToken(), "CHECK")
+    @Synchronized fun markPlatformDispatch(token: Long) {
+        if (token == registeredToken) dispatchedAtUptime = SystemClock.uptimeMillis()
+    }
+
+    /** Only a complete native down/up sequence on the registered target can acknowledge a tap. */
+    @Synchronized fun receiveTargetTouch(context: Context, event: android.view.MotionEvent): Boolean {
+        if (!visible || !OperatorStopStore.isStopped(context) || FrameStore.isCapturing ||
+            registeredToken != machine.currentToken() || dispatchedAtUptime < 0 ||
+            event.downTime < dispatchedAtUptime) return false
+        val inside = destination?.contains(event.rawX.toInt(), event.rawY.toInt()) == true
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                receivedDownTime = if (inside) event.downTime else -1L
+            }
+            android.view.MotionEvent.ACTION_UP -> {
+                val matches = inside && event.downTime == receivedDownTime
+                receivedDownTime = -1L
+                if (matches) return machine.appReceipt(registeredToken, "CHECK")
+            }
+            android.view.MotionEvent.ACTION_CANCEL,
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> receivedDownTime = -1L
+        }
+        return false
+    }
 }

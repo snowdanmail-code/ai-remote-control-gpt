@@ -55,6 +55,7 @@ object OnDeviceOpponentPopupOcr {
         previous = null
         confirmed = null
         lastStartedAt = -INTERVAL_MS
+        OnDeviceRoundReview.resetHistoryCandidate()
     }
 
     /**
@@ -104,12 +105,31 @@ object OnDeviceOpponentPopupOcr {
                     confirmed = null
                     return@inspectStructured
                 }
+                // Russian history title needs the local Cyrillic OCR. Keep the
+                // existing player-profile OCR intact, and only inspect the
+                // independent history panel when the profile parser has no match.
+                val historyTicket = OcrFrameTicket(origin.captureEpoch, origin.localFrameSequence, nowMs,
+                    requireNotNull(origin.observedPackage), requireNotNull(origin.windowGeneration))
                 val values = result.getOrNull()?.let { OpponentPopupStatsParser.parse(it.lines) }
                     ?.takeIf { it.size >= 2 } ?: run {
                     previous = null
                     confirmed = null
+                    inFlight = true
+                    OnDeviceCashLobbyTextRecognition.inspectStructured(context, jpeg) { historyResult ->
+                        synchronized(this) {
+                            if (generation == token) {
+                                inFlight = false
+                                if (!OperatorStopStore.isStopped(context) && stillSamePanel() &&
+                                    SystemClock.elapsedRealtime() - nowMs in 0L..5_000L) {
+                                    OnDeviceRoundReview.observeHistory(context, historyTicket,
+                                        historyResult.getOrNull()?.lines.orEmpty())
+                                } else OnDeviceRoundReview.resetHistoryCandidate()
+                            }
+                        }
+                    }
                     return@inspectStructured
                 }
+                OnDeviceRoundReview.resetHistoryCandidate()
                 val candidate = PanelCandidate(
                     requireNotNull(origin.observedPackage), origin.captureEpoch,
                     requireNotNull(origin.windowGeneration), origin.localFrameSequence,

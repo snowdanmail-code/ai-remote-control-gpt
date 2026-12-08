@@ -35,7 +35,13 @@ data class AutonomousObservation(
     /** Strict pre-verified raise range; unknown bounds prohibit BET/RAISE. */
     val minVerifiedBetChips: Long? = null,
     val maxVerifiedBetChips: Long? = null,
-    val independentlyMatchedCards: VerifiedDecisionCards? = null
+    val independentlyMatchedCards: VerifiedDecisionCards? = null,
+    val screenDerived: Boolean = false,
+    val screenHeroSeat: Int? = null,
+    val screenDealerSeat: Int? = null,
+    /** Exact roster size only when independently known; null is unknown. */
+    val screenActiveOpponents: Int? = null,
+    val screenEquityReason: String = "NOT_MEASURED"
 )
 
 data class AutonomousDecision(
@@ -54,6 +60,10 @@ fun interface AutonomousStrategy {
 interface AutonomousTransport {
     fun submit(id: String, action: LiveAction, view: VerifiedLiveView,
                tap: VerifiedTapArea, nowMs: Long): LiveCommandStatus
+    fun submitWithVerifiedAmount(id: String, action: LiveAction, view: VerifiedLiveView,
+                                 tap: VerifiedTapArea, nowMs: Long, amountChips: Long?,
+                                 turnDeadlineMs: Long): LiveCommandStatus =
+        submit(id, action, view, tap, nowMs)
     fun observe(view: VerifiedLiveView, nowMs: Long): LiveCommandStatus
     fun stop()
 }
@@ -101,6 +111,19 @@ class AutonomousActionLoop(
         try { transport.stop() } catch (_: Exception) { }
     }
 
+    /** Retire a settled table without stopping the authorized capture session. */
+    @Synchronized fun retireSettledTable(): Boolean {
+        if (pendingCommand != null || current.state in setOf(AutoLoopState.WAITING_FOR_RESULT,
+                AutoLoopState.BLOCKED_UNCERTAIN, AutoLoopState.BLOCKED_CONTEXT)) return false
+        abortRequested = true
+        armed = false
+        context = null
+        usedTurns.clear()
+        pendingTurn = null
+        current = AutonomousLoopResult(AutoLoopState.STOPPED, "Стол завершён")
+        return true
+    }
+
     /** Must only be called after the durable operator ARM and external permission checks. */
     @Synchronized fun arm(operatorConsented: Boolean, externalAutomationAllowed: Boolean): Boolean {
         if (!operatorConsented || !externalAutomationAllowed || armed) return false
@@ -140,6 +163,12 @@ class AutonomousActionLoop(
             if (uncertain) AutoLoopState.BLOCKED_UNCERTAIN else AutoLoopState.BLOCKED_CONTEXT,
             "$reason. Нужна проверка оператора и повторный ARM")
         return current
+    }
+
+    @Synchronized fun onResultTimeout(commandId: String, nowMs: Long): AutonomousLoopResult {
+        if (!armed || abortRequested || pendingCommand != commandId) return current
+        log(IncidentCode.COMMAND_UNCERTAIN, IncidentSeverity.ERROR, nowMs = nowMs)
+        return block("Игра не подтвердила действие в пределах срока", true)
     }
 
     @Synchronized fun onVerifiedObservation(
@@ -225,6 +254,11 @@ class AutonomousActionLoop(
                 DeadlineResult.SAFE_TO_CONTINUE) {
             log(IncidentCode.DECISION_EXPIRED, IncidentSeverity.ERROR, view, decision?.action,
                 updatedNow, obs)
+            if (obs.screenDerived) {
+                current = AutonomousLoopResult(AutoLoopState.WAITING_FOR_PROOF,
+                    "Ответ устарел; ждём следующего подтверждённого хода")
+                return current
+            }
             return block("Ответ стратегии опоздал; время хода или кадр устарели", true)
         }
         if (decision == null) {
@@ -256,7 +290,10 @@ class AutonomousActionLoop(
         val commandId = "auto-${view.captureEpoch}-${view.frameSequence}-$commandCounter"
         // Remember before submission: a timeout or failed callback must never cause an automatic retry.
         usedTurns.add(turnUnique)
-        val submitted = transport.submit(commandId, decision.action, view, tap, updatedNow)
+        val submitted = transport.submitWithVerifiedAmount(
+            commandId, decision.action, view, tap, updatedNow,
+            if (decision.action == LiveAction.CALL) obs.callChips else decision.amountChips,
+            view.capturedAtMs + requireNotNull(obs.timerRemainingMs))
         if (submitted != LiveCommandStatus.READY_TO_DISPATCH &&
             submitted != LiveCommandStatus.AWAITING_CONFIRMATION) {
             return block("Android отклонил команду")

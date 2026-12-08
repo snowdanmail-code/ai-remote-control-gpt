@@ -31,7 +31,7 @@ class HeroTurnLifecycleSourceTests(unittest.TestCase):
         ui = (CORE / 'MainActivity.kt').read_text()
         self.assertIn('ДИАГНОСТИКА НАЧАЛА И ОКОНЧАНИЯ ХОДА', ui)
         self.assertIn('lastHeroTurnEpisode?.summary()', ui)
-        self.assertRegex(ui, r'v2\.14\.\d+')
+        self.assertIn('packageManager.getPackageInfo(packageName, 0).versionName', ui)
 
     def test_version_and_build_name(self):
         gradle = (ROOT/'android/app/build.gradle.kts').read_text()

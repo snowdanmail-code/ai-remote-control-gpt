@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -31,16 +30,13 @@ class LiveGestureAccessibilityService : AccessibilityService() {
     private var manager: WindowManager? = null
     private var stopOverlay: TextView? = null
     private var params: WindowManager.LayoutParams? = null
-    // Purely informational, transparent labels above the user's cards.
-    // It cannot intercept touches or grant control privileges.
-    private val cardOverlay by lazy { VisibleCardOverlayController(this) }
     private val diagnosticOverlay by lazy { OperatorLiveOverlayController(this) }
     // Root identity is sampled periodically, not inferred from AccessibilityEvent.packageName.
     private val rootSampler = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
             val root = rootInActiveWindow
-            LiveForegroundProbe.recordRoot(root?.packageName?.toString(), now)
+            LiveForegroundProbe.recordRoot(root, now)
             val foreground = LiveForegroundProbe.snapshot()
             if (!CaptureObservationMode.isSpectator() &&
                 !OperatorStopStore.isStopped(applicationContext) &&
@@ -51,34 +47,10 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 FrameStore.windowOrigin?.safeForLocalDiagnostics == true) {
                 sampleNativeActions(root, foreground, now)
             } else OnDevicePlayerNativeControls.clear()
-            // Only show cards from a fresh PLAYER capture of the actual
-            // foreground window. Never display an old-hand preview as current.
-            val screenTrusted = !CaptureObservationMode.isSpectator() &&
-                !OperatorStopStore.isStopped(applicationContext) &&
-                FrameStore.isCapturing &&
-                root != null && foreground != null &&
-                foreground.packageName != packageName &&
-                foreground.packageName == FrameStore.windowOrigin?.observedPackage &&
-                FrameStore.windowOrigin?.safeForLocalDiagnostics == true
-            val signal = if (screenTrusted) FrameStore.lastCards else null
-            val visible = if (signal != null) VisibleCardOverlayText.project(
-                signal.reading, FrameStore.confirmedCards,
-                signal.captureEpoch, signal.frameSequence, signal.capturedAtMs,
-                now, FrameStore.isCapturing,
-                OperatorStopStore.isStopped(applicationContext), FrameStore.captureEpoch,
-                bottomRankHint = FrameStore.lastBottomRankHint,
-                currentPreflopHint = FrameStore.lastPreflopRankHint)
-                else null
-            if (visible != null) {
-                val dm = resources.displayMetrics
-                cardOverlay.show(visible, dm.widthPixels, dm.heightPixels)
-            } else cardOverlay.hide()
-            // Opt-in visual feedback; no touch interception or game authority.
-            if (screenTrusted && OnDeviceOperatorLiveTrace.overlayEnabled(applicationContext)) {
-                val dm = resources.displayMetrics
-                val summary = OnDeviceOperatorLiveTrace.snapshot(applicationContext, 3)
-                diagnosticOverlay.show(summary.compact, dm.widthPixels, dm.heightPixels)
-            } else diagnosticOverlay.hide()
+            // Full-display MediaProjection does not prove that an accessibility
+            // overlay is excluded. Do not put the diagnostic view into OCR pixels.
+            // The opt-in factual view is rendered in the operator's app instead.
+            diagnosticOverlay.hide()
             main.postDelayed(this, 350L)
         }
     }
@@ -138,6 +110,15 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             }
         } catch (_: Exception) { OnDevicePlayerNativeControls.clear() }
     }
+
+    private fun hasAuthorizedGameRoot(): Boolean {
+        val observedPackage = rootInActiveWindow?.packageName?.toString() ?: return false
+        return observedPackage == LiveGamePermissionGate.packageName()
+    }
+
+    private fun dispatchGameGesture(gesture: GestureDescription, callback: GestureResultCallback,
+                                    handler: Handler): Boolean =
+        hasAuthorizedGameRoot() && dispatchGesture(gesture, callback, handler)
 
     /**
      * Narrow production transport for zero-chip CHECK only. Independent from
@@ -225,7 +206,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
-        val sent = dispatchGesture(gesture, object : GestureResultCallback() {
+        val sent = dispatchGameGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 // NEVER record success of the poker move on an OS callback.
                 OnDeviceIncidentRecorder.record(applicationContext,
@@ -269,16 +250,19 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 return@post
             }
             // The persistent STOP overlay must not intercept the lab target.
-            val stopArea = params
-            if (stopOverlay != null && stopArea != null &&
-                x in stopArea.x until (stopArea.x + stopArea.width) &&
-                y in stopArea.y until (stopArea.y + stopArea.height)) {
+            val overlay = stopOverlay
+            val overlayLocation = IntArray(2)
+            overlay?.getLocationOnScreen(overlayLocation)
+            if (overlay?.isShown == true &&
+                x in overlayLocation[0] until (overlayLocation[0] + overlay.width) &&
+                y in overlayLocation[1] until (overlayLocation[1] + overlay.height)) {
                 T051LabSession.machine.reject(ticket, "INVALID_TARGET")
                 return@post
             }
             val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, 75L)).build()
+            T051LabSession.markPlatformDispatch(ticket)
             val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     result(true) // Test button still must produce its own receipt.
@@ -303,17 +287,19 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         val e = event ?: return
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-            // Even a same-package dialog/window transition voids the old binding.
-            LiveForegroundProbe.noteWindowTransition()
-            OnDeviceIncidentRecorder.record(applicationContext, IncidentCode.FOREGROUND_CHANGED)
-            // Event.packageName may identify an overlay or a previous window.
-            LiveForegroundProbe.recordRoot(
-                rootInActiveWindow?.packageName?.toString(), SystemClock.elapsedRealtime())
+            // The STOP overlay and other non-active windows also emit these
+            // notifications. Re-read the active root before changing its identity.
+            val root = rootInActiveWindow
+            val previous = LiveForegroundProbe.snapshot()?.windowGeneration
+            val activeStateChanged = e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                root != null && e.windowId == root.windowId
+            LiveForegroundProbe.recordRoot(root, SystemClock.elapsedRealtime(), activeStateChanged)
+            if (previous != LiveForegroundProbe.snapshot()?.windowGeneration)
+                OnDeviceIncidentRecorder.record(applicationContext, IncidentCode.FOREGROUND_CHANGED)
         }
     }
 
     override fun onInterrupt() {
-        cardOverlay.hide()
         diagnosticOverlay.hide()
         main.removeCallbacks(rootSampler)
         OnDevicePlayerNativeControls.clear()
@@ -323,13 +309,86 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         OnDeviceLiveActionControl.stop()
     }
 
+    private var betEditor: OneWinBetEditorContinuation? = null
+
+    internal fun offerVerifiedBetEditor(snapshot: OneWinRecordedUiSnapshot) {
+        main.post {
+            val editor = betEditor ?: return@post
+            val command = editor.command
+            val now = SystemClock.elapsedRealtime()
+            val pending = OnDeviceLiveActionControl.guard.pendingCommandForEffect()
+            val deadline = OnDeviceLiveActionControl.guard.pendingResultDeadline(command.id) ?: return@post
+            if (OnDeviceOneWinRecordedTableUi.current(now) != snapshot) return@post
+            val origin = FrameStore.windowOrigin ?: return@post
+            val rootNode = rootInActiveWindow
+            val rootPackage = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
+            val root = LiveForegroundProbe.snapshot()
+            if (OperatorStopStore.isStopped(applicationContext) || !FrameStore.isCapturing ||
+                FrameStore.captureEpoch != command.captureEpoch || !LiveGamePermissionGate.permitted() ||
+                LiveGamePermissionGate.packageName() != editor.packageName ||
+                rootPackage != editor.packageName || root?.packageName != editor.packageName ||
+                root.windowGeneration != command.expectedWindowGeneration ||
+                origin.observedPackage != editor.packageName || origin.captureEpoch != command.captureEpoch ||
+                origin.windowGeneration != command.expectedWindowGeneration || !origin.safeForLocalDiagnostics)
+                return@post
+            val metrics = resources.displayMetrics
+            if (metrics.widthPixels != editor.displayWidth || metrics.heightPixels != editor.displayHeight)
+                return@post
+            val confirmation = editor.consume(snapshot, pending?.id, now, deadline)
+            if (editor.presetMismatch) {
+                if (hasAuthorizedGameRoot()) OnDeviceAnalysisReport.editorFailure(applicationContext, snapshot)
+                betEditor = null
+                return@post
+            }
+            val target = confirmation ?: editor.choosePreset(snapshot, pending?.id, now, deadline) ?: return@post
+            if (confirmation != null) betEditor = null
+            val x = (target.centerX().toLong() * editor.displayWidth / 1000L).toFloat()
+            val y = (target.centerY().toLong() * editor.displayHeight / 1000L).toFloat()
+            val overlay = params
+            if (overlay != null && stopOverlay != null &&
+                x >= overlay.x && x < overlay.x + overlay.width &&
+                y >= overlay.y && y < overlay.y + overlay.height) return@post
+            if (OperatorStopStore.isStopped(applicationContext) || !LiveGamePermissionGate.permitted() ||
+                FrameStore.captureEpoch != command.captureEpoch ||
+                OnDeviceLiveActionControl.guard.pendingCommandForEffect()?.id != command.id ||
+                rootInActiveWindow?.packageName?.toString() != editor.packageName) return@post
+
+            val path = Path().apply { moveTo(x, y) }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
+            val submitted = dispatchGameGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if (confirmation == null && betEditor === editor)
+                        editor.presetCompleted(SystemClock.elapsedRealtime())
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    betEditor = null
+                    OnDeviceAutonomousRuntime.stop("Android отменил действие в редакторе ставки")
+                }
+            }, main)
+            if (!submitted) {
+                betEditor = null
+                OnDeviceAutonomousRuntime.stop("Android отклонил действие в редакторе ставки")
+            }
+        }
+    }
+
+    private fun screenFrameStillCurrent(command: LiveCommand): Boolean =
+        !command.screenTurn || FrameStore.latest?.let {
+            it.seq == command.basedOnFrame && it.capturedAtMs == command.sourceCapturedAtMs &&
+                FrameStore.lastActionStrip?.frameSequence == it.seq
+        } == true
+
     internal fun dispatchVerifiedTap(command: LiveCommand, area: VerifiedTapArea, onAccepted: (Boolean) -> Unit) {
         main.post {
             val now = SystemClock.elapsedRealtime()
             // An old window event alone is insufficient; re-read the actual active root.
-            val rootPackage = rootInActiveWindow?.packageName?.toString()
+            val rootNode = rootInActiveWindow
+            val rootPackage = rootNode?.packageName?.toString()
             // Never trust a previous window event if the current active root is missing.
-            LiveForegroundProbe.recordRoot(rootPackage, now)
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val dispatchCheck = LiveDispatchFreshness.verify(command, now,
                 FrameStore.captureEpoch, FrameStore.isCapturing,
                 rootPackage, LiveGamePermissionGate.packageName(),
@@ -339,7 +398,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val stopOccludesTarget = overlay != null && stopOverlay != null &&
                 area.centerX >= overlay.x && area.centerX < overlay.x + overlay.width &&
                 area.centerY >= overlay.y && area.centerY < overlay.y + overlay.height
-            if (dispatchCheck != LiveDispatchCheck.VALID ||
+            if (dispatchCheck != LiveDispatchCheck.VALID || !screenFrameStillCurrent(command) ||
                 // A table with an unseated player must never be promoted to
                 // gameplay merely because lower controls are visible.
                 OnDeviceOneWinPreSeatScanner.active() ||
@@ -376,7 +435,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 FrameStore.captureEpoch, FrameStore.isCapturing,
                 rootInActiveWindow?.packageName?.toString(), LiveGamePermissionGate.packageName(),
                 LiveForegroundProbe.snapshot()?.windowGeneration)
-            if (finalCheck != LiveDispatchCheck.VALID ||
+            if (finalCheck != LiveDispatchCheck.VALID || !screenFrameStillCurrent(command) ||
                 OperatorStopStore.isStopped(applicationContext)) {
                 OnDeviceLiveActionControl.stop()
                 onAccepted(false)
@@ -385,8 +444,15 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val path = Path().apply { moveTo(area.centerX.toFloat(), area.centerY.toFloat()) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
-            val submitted = dispatchGesture(gesture, object : GestureResultCallback() {
+            val dispatchAt = SystemClock.elapsedRealtime()
+            val submitted = dispatchGameGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if (command.verifiedWagerChips != null &&
+                        OnDeviceLiveActionControl.guard.pendingCommandForEffect()?.id == command.id) {
+                        betEditor = OneWinBetEditorContinuation(
+                            command, area.foregroundPackage, area.screenWidth, area.screenHeight,
+                            SystemClock.elapsedRealtime())
+                    }
                     // OS dispatch completion != action accepted by the game.
                     // Wait for a separate fresh, verified game-state observation.
                     OnDeviceIncidentRecorder.record(applicationContext,
@@ -404,6 +470,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 if (submitted) IncidentCode.COMMAND_DISPATCHED else IncidentCode.COMMAND_REJECTED,
                 if (submitted) IncidentSeverity.INFO else IncidentSeverity.ERROR,
                 command.captureEpoch, command.basedOnFrame, action = command.action.name)
+            if (submitted) OnDeviceTurnTiming.ledger.dispatch(command.captureEpoch, command.basedOnFrame, dispatchAt)
             onAccepted(submitted)
             if (!submitted) OnDeviceLiveActionControl.guard.stop()
         }
@@ -444,8 +511,9 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 OnDeviceAutonomousRuntime.status().state == AutoLoopState.WAITING_FOR_RESULT) {
                 reject(); return@post
             }
-            val rootPackage = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(rootPackage, now)
+            val rootNode = rootInActiveWindow
+            val rootPackage = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val foreground = LiveForegroundProbe.snapshot()
             val origin = FrameStore.windowOrigin
             if (rootPackage != ticket.expectedPackage ||
@@ -491,7 +559,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L)).build()
-            val submitted = dispatchGesture(gesture, object : GestureResultCallback() {
+            val submitted = dispatchGameGesture(gesture, object : GestureResultCallback() {
                 override fun onCancelled(gestureDescription: GestureDescription?) {
                     // Never resubmit blindly after a canceled/ambiguous gesture.
                     OnDeviceOpponentProfileSweep.reset("Навигационный жест отменён Android")
@@ -537,8 +605,9 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 FrameStore.captureEpoch != ticket.epoch) {
                 reject(); return@post
             }
-            val rootPackage = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(rootPackage, now)
+            val rootNode = rootInActiveWindow
+            val rootPackage = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val root = LiveForegroundProbe.snapshot()
             val origin = FrameStore.windowOrigin
             if (rootPackage != ticket.sourcePackage ||
@@ -595,7 +664,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             fun finishOnce(ok: Boolean) {
                 if (!done) { done = true; finished(ok) }
             }
-            val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            val accepted = dispatchGameGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     finishOnce(!OperatorStopStore.isStopped(applicationContext))
                 }
@@ -625,8 +694,9 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 LiveGamePermissionGate.packageName() != ticket.sourcePackage) {
                 reject(); return@post
             }
-            val actualPackage = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(actualPackage, now)
+            val rootNode = rootInActiveWindow
+            val actualPackage = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val root = LiveForegroundProbe.snapshot()
             val origin = FrameStore.windowOrigin
             if (actualPackage != ticket.sourcePackage ||
@@ -704,7 +774,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val gesture = GestureDescription.Builder().addStroke(
                 GestureDescription.StrokeDescription(gesturePath, 0L, duration)
             ).build()
-            val sent = dispatchGesture(gesture, object : GestureResultCallback() {
+            val sent = dispatchGameGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     finishOnce(!OperatorStopStore.isStopped(applicationContext))
                 }
@@ -731,9 +801,15 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         ticket: OneWinBuyInTapTicket, finished: (Boolean) -> Unit
     ) {
         main.post {
-            fun reject() { finished(false) }
+            fun reject(reason: String) {
+                OnDeviceAnalysisReport.event(applicationContext, "buyin", reason)
+                finished(false)
+            }
             val now = SystemClock.elapsedRealtime()
-            if (!OnDeviceOneWinPreSeatScanner.buyInTicketMatches(ticket, now) ||
+            if ((ticket.purpose == OneWinBuyInTapPurpose.CONFIRM_OK &&
+                    !LiveGamePermissionGate.permitsVirtualChipActions(
+                        ticket.sourcePackage, ticket.captureEpoch)) ||
+                !OnDeviceOneWinPreSeatScanner.buyInTicketMatches(ticket, now) ||
                 !FrameStore.isCapturing ||
                 OperatorStopStore.isStopped(applicationContext) ||
                 CaptureObservationMode.isSpectator() ||
@@ -744,10 +820,11 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 LocalPlayerCheckPilot.isActive() ||
                 OnDeviceAutonomousRuntime.status().state ==
                     AutoLoopState.WAITING_FOR_RESULT) {
-                reject(); return@post
+                reject("Касание бай-ина отклонено: срок, разрешение или состояние сессии"); return@post
             }
-            val rootPackage = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(rootPackage, now)
+            val rootNode = rootInActiveWindow
+            val rootPackage = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val root = LiveForegroundProbe.snapshot()
             val origin = FrameStore.windowOrigin
             if (rootPackage != ticket.sourcePackage ||
@@ -758,7 +835,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 origin.observedPackage != ticket.sourcePackage ||
                 origin.captureEpoch != ticket.captureEpoch ||
                 origin.windowGeneration != ticket.windowGeneration) {
-                reject(); return@post
+                reject("Касание бай-ина отклонено: окно или источник кадра изменились"); return@post
             }
             val box = ticket.target
             if (!box.valid() || ticket.minimumCents <= 0L ||
@@ -771,7 +848,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                         ticket.expected.minimumCents != ticket.minimumCents ||
                         ticket.expected.debitCents != ticket.minimumCents ||
                         ticket.expected.inputCents != ticket.minimumCents))) {
-                reject(); return@post
+                reject("Касание бай-ина отклонено: сумма или координаты не подтверждены"); return@post
             }
             val m = resources.displayMetrics
             if (ticket.frameWidth !in 320..5000 ||
@@ -782,7 +859,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 kotlin.math.abs(m.heightPixels - ticket.frameHeight) >
                     ticket.frameHeight / 50 ||
                 m.widthPixels.toDouble() / m.heightPixels !in 0.44..0.50) {
-                reject(); return@post
+                reject("Касание бай-ина отклонено: размеры экрана и захвата не согласованы"); return@post
             }
             val x = (box.centerX().toLong() * ticket.frameWidth / 1000L).toInt()
             val y = (box.centerY().toLong() * ticket.frameHeight / 1000L).toInt()
@@ -790,14 +867,14 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             if (overlay != null && stopOverlay != null &&
                 x >= overlay.x && x < overlay.x + overlay.width &&
                 y >= overlay.y && y < overlay.y + overlay.height) {
-                reject(); return@post
+                reject("Касание бай-ина отклонено: кнопку перекрывает STOP"); return@post
             }
             if (OperatorStopStore.isStopped(applicationContext) ||
                 !OnDeviceOneWinPreSeatScanner.buyInTicketMatches(
                     ticket, SystemClock.elapsedRealtime()) ||
                 rootInActiveWindow?.packageName?.toString() != ticket.sourcePackage ||
                 FrameStore.captureEpoch != ticket.captureEpoch) {
-                reject(); return@post
+                reject("Касание бай-ина отклонено: изменилась сессия перед жестом"); return@post
             }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(
@@ -810,7 +887,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                     finished(ok)
                 }
             }
-            val submitted = dispatchGesture(gesture, object : GestureResultCallback() {
+            val submitted = dispatchGameGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     finishOnce(!OperatorStopStore.isStopped(applicationContext))
                 }
@@ -818,7 +895,69 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                     finishOnce(false)
                 }
             }, main)
-            if (!submitted) finishOnce(false)
+            if (!submitted) {
+                OnDeviceAnalysisReport.event(applicationContext, "buyin", "Android не отправил жест бай-ина")
+                finishOnce(false)
+            }
+        }
+    }
+
+    internal fun checkOneWinWaitBigBlind(
+        ticket: OcrFrameTicket, allowClick: Boolean,
+        report: (OneWinWaitBigBlindResult) -> Unit
+    ) {
+        main.post {
+            fun availableContext(): Boolean {
+                val origin = FrameStore.windowOrigin ?: return false
+                return !OperatorStopStore.isStopped(applicationContext) &&
+                    !CaptureObservationMode.isSpectator() && FrameStore.isCapturing &&
+                    FrameStore.captureEpoch == ticket.captureEpoch &&
+                    LiveGamePermissionGate.permitsVirtualChipActions(ticket.sourcePackage, ticket.captureEpoch) &&
+                    origin.safeForLocalDiagnostics && origin.observedPackage == ticket.sourcePackage &&
+                    origin.windowGeneration == ticket.windowGeneration &&
+                    SystemClock.elapsedRealtime() - ticket.capturedAtMs in 0L..6_000L
+            }
+
+            fun inspect(): OneWinWaitBigBlindResult {
+                if (!availableContext()) return OneWinWaitBigBlindResult.UNAVAILABLE
+                val root = rootInActiveWindow ?: return OneWinWaitBigBlindResult.UNAVAILABLE
+                LiveForegroundProbe.recordRoot(root, SystemClock.elapsedRealtime())
+                val foreground = LiveForegroundProbe.snapshot()
+                if (root.packageName?.toString() != ticket.sourcePackage ||
+                    foreground?.packageName != ticket.sourcePackage ||
+                    foreground.windowGeneration != ticket.windowGeneration)
+                    return OneWinWaitBigBlindResult.UNAVAILABLE
+
+                val queue = ArrayDeque<AccessibilityNodeInfo>()
+                queue.add(root)
+                var found: AccessibilityNodeInfo? = null
+                var seen = 0
+                while (queue.isNotEmpty() && seen++ < PlayerNativeControlEvidence.MAX_SCANNED_NODES) {
+                    val node = queue.removeFirst()
+                    if (node.isVisibleToUser && node.isEnabled && node.isCheckable &&
+                        node.packageName?.toString() == ticket.sourcePackage &&
+                        (OneWinWaitBigBlindControl.matches(node.text) ||
+                            OneWinWaitBigBlindControl.matches(node.contentDescription))) {
+                        if (found != null) return OneWinWaitBigBlindResult.UNAVAILABLE
+                        found = node
+                    }
+                    for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+                }
+                val checkbox = found ?: return OneWinWaitBigBlindResult.UNAVAILABLE
+                if (queue.isNotEmpty() || !availableContext()) return OneWinWaitBigBlindResult.UNAVAILABLE
+                if (!checkbox.isChecked) return OneWinWaitBigBlindResult.ALREADY_OFF
+                if (!allowClick || !checkbox.isClickable ||
+                    !OnDeviceOneWinPreSeatScanner.mayDisableWaitBigBlind(ticket) ||
+                    OnDeviceLiveActionControl.guard.hasUnconfirmedAction() ||
+                    LocalPlayerCheckPilot.isActive() || !availableContext())
+                    return OneWinWaitBigBlindResult.STILL_ON
+
+                // Consume the single click even if Android cannot report a result.
+                // The next frame must independently read the unchecked state.
+                runCatching { checkbox.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+                return OneWinWaitBigBlindResult.CLICK_SENT
+            }
+            report(runCatching { inspect() }.getOrDefault(OneWinWaitBigBlindResult.UNAVAILABLE))
         }
     }
 
@@ -840,8 +979,9 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 OnDeviceAutonomousRuntime.status().state == AutoLoopState.WAITING_FOR_RESULT)
             { reject(); return@post }
 
-            val actualPackage = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(actualPackage, now)
+            val rootNode = rootInActiveWindow
+            val actualPackage = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val root = LiveForegroundProbe.snapshot()
             val origin = FrameStore.windowOrigin
             if (actualPackage != ticket.sourcePackage ||
@@ -900,7 +1040,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                     finished(result)
                 }
             }
-            val sent = dispatchGesture(gesture, object : GestureResultCallback() {
+            val sent = dispatchGameGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     finishOnce(!OperatorStopStore.isStopped(applicationContext))
                 }
@@ -913,14 +1053,13 @@ class LiveGestureAccessibilityService : AccessibilityService() {
     }
 
     internal fun offerOneWinCashLobbyEntry(
-        ticket: OneWinCashLobbyEntryTicket, onSubmitted: (Boolean) -> Unit
+        ticket: OneWinCashLobbyEntryTicket, onSubmitted: (CashLobbyEntrySubmission) -> Unit
     ) {
         main.post {
-            fun reject() { onSubmitted(false) }
+            fun reject() { onSubmitted(CashLobbyEntrySubmission.BLOCKED) }
             val now = SystemClock.elapsedRealtime()
             val lobby = OnDeviceOneWinCashLobby.latest()
-            val limits = OneWinCashLobbyLimitsStore.read(applicationContext)
-            if (lobby == null || limits?.valid() != true ||
+            if (lobby == null ||
                 !OnDeviceCashLobbySelection.latestTicketMatches(ticket, now) ||
                 OperatorStopStore.isStopped(applicationContext) ||
                 !LiveGamePermissionGate.permitted() ||
@@ -936,15 +1075,13 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                     it.buyInOcrBox == ticket.anchor &&
                     it.label == ticket.tableName
             } ?: run { reject(); return@post }
-            if (matching.bigBlindCents > limits.maxBigBlindCents ||
-                matching.minBuyInCents > limits.maxBuyInCents ||
-                matching.occupiedSeats >= matching.totalSeats ||
-                ticket.permittedBuyInCapCents > limits.maxBuyInCents) {
+            if (OneWinCashLobbySelector.navigationScore(matching).score == null) {
                 reject(); return@post
             }
             val origin = FrameStore.windowOrigin
-            val actual = rootInActiveWindow?.packageName?.toString()
-            LiveForegroundProbe.recordRoot(actual, now)
+            val rootNode = rootInActiveWindow
+            val actual = rootNode?.packageName?.toString()
+            LiveForegroundProbe.recordRoot(rootNode, now)
             val root = LiveForegroundProbe.snapshot()
             if (origin?.status != WindowOriginStatus.EXTERNAL_PACKAGE_STABLE ||
                 origin.observedPackage != ticket.sourcePackage ||
@@ -985,14 +1122,22 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             val gesturePath = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val description = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(gesturePath, 0, 65L)).build()
+            if (!hasAuthorizedGameRoot()) { reject(); return@post }
             val submitted = dispatchGesture(description, object : GestureResultCallback() {
                 override fun onCancelled(gestureDescription: GestureDescription?) {
                     // A cancellation is NOT permission for an automatic retry.
                     OnDeviceCashLobbySelection.reset("Вход в стол отменён Android")
                 }
             }, main)
-            onSubmitted(submitted)
+            onSubmitted(if (submitted) CashLobbyEntrySubmission.SUBMITTED
+                else CashLobbyEntrySubmission.NOT_DISPATCHED)
         }
+    }
+
+    private fun stopFromFloatingControl() {
+        OperatorStopStore.stop(applicationContext)
+        stopService(Intent(this, CaptureService::class.java))
+        LiveForegroundProbe.invalidate()
     }
 
     private fun installMovableStop() {
@@ -1002,60 +1147,78 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         val h = resources.displayMetrics.heightPixels
         val size = (55 * density).toInt()
         val margin = (10 * density).toInt()
+        val top = (34 * density).toInt().coerceAtMost((h - size).coerceAtLeast(0))
+        val maxX = (w - size - margin).coerceAtLeast(0)
+        val maxY = (h - size - margin).coerceAtLeast(top)
+        val prefs = getSharedPreferences("operator_stop_overlay", Context.MODE_PRIVATE)
         val layout = WindowManager.LayoutParams(size, size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (w - size - margin).coerceAtLeast(margin)
-            y = (h * 0.30).toInt() // below status icons, away from lower game controls
+            x = (prefs.getFloat("x_fraction", 0f).coerceIn(0f, 1f) * maxX).toInt()
+            y = top + (prefs.getFloat("y_fraction", 0f).coerceIn(0f, 1f) * (maxY - top)).toInt()
             title = "AI Remote Control STOP"
         }
         val view = TextView(this).apply {
             text = "STOP"
-            textSize = 12f
+            textSize = 13f
             gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(170, 22, 22))
-                cornerRadius = (28 * density)
-            }
-            contentDescription = "Аварийный STOP AI Remote Control. Можно переместить."
+            setBackgroundResource(R.drawable.snowden_stop)
+            contentDescription = "Аварийный STOP. Нажмите для остановки. Удерживайте для перемещения."
+            setOnClickListener { stopFromFloatingControl() }
         }
         var downX = 0f
         var downY = 0f
         var startX = 0
         var startY = 0
+        var downAt = 0L
         var dragged = false
+        var mayDrag = true
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         view.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX; downY = event.rawY
                     startX = layout.x; startY = layout.y
+                    downAt = SystemClock.uptimeMillis()
                     dragged = false
+                    mayDrag = true
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (abs(event.rawX - downX) > 12 * density || abs(event.rawY - downY) > 12 * density)
-                        dragged = true
+                    val moved = abs(event.rawX - downX) > slop || abs(event.rawY - downY) > slop
+                    if (moved && !dragged) {
+                        if (SystemClock.uptimeMillis() - downAt < android.view.ViewConfiguration.getLongPressTimeout()) {
+                            mayDrag = false
+                        } else if (mayDrag) dragged = true
+                    }
                     if (dragged) {
-                        layout.x = (startX + (event.rawX - downX)).toInt().coerceIn(0, w - size)
-                        layout.y = (startY + (event.rawY - downY)).toInt()
-                            .coerceIn((h * 0.09).toInt(), (h * 0.87).toInt())
+                        layout.x = (startX + event.rawX - downX).toInt().coerceIn(0, maxX)
+                        layout.y = (startY + event.rawY - downY).toInt().coerceIn(top, maxY)
                         try { wm.updateViewLayout(view, layout) } catch (_: Exception) { }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!dragged) {
-                        OperatorStopStore.stop(applicationContext)
-                        stopService(Intent(this, CaptureService::class.java))
-                        LiveForegroundProbe.invalidate()
+                    if (dragged) {
+                        prefs.edit().putFloat("x_fraction", layout.x.toFloat() / maxX.coerceAtLeast(1))
+                            .putFloat("y_fraction", (layout.y - top).toFloat() / (maxY - top).coerceAtLeast(1))
+                            .apply()
+                    } else view.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (dragged) {
+                        layout.x = startX; layout.y = startY
+                        try { wm.updateViewLayout(view, layout) } catch (_: Exception) { }
                     }
                     true
                 }
-                else -> false
+                else -> true
             }
         }
         try {
@@ -1066,8 +1229,17 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        stopOverlay?.let { view ->
+            try { manager?.removeView(view) } catch (_: Exception) { }
+        }
+        stopOverlay = null
+        params = null
+        installMovableStop()
+    }
+
     override fun onDestroy() {
-        cardOverlay.dispose()
         diagnosticOverlay.dispose()
         main.removeCallbacks(rootSampler)
         OnDevicePlayerNativeControls.clear()
@@ -1088,17 +1260,22 @@ object LiveForegroundProbe {
     @Volatile private var active: LiveGestureAccessibilityService? = null
     @Volatile private var evidence: ForegroundPackageEvidence? = null
     @Volatile private var lastExternal: ForegroundPackageEvidence? = null
-    private var generation = 0L
+    private val identity = ActiveRootIdentity()
     @Synchronized fun attach(service: LiveGestureAccessibilityService) {
-        active = service; evidence = null; lastExternal = null; generation++
+        active = service; evidence = null; lastExternal = null; identity.clear()
     }
     @Synchronized fun detach(service: LiveGestureAccessibilityService) {
         if (active === service) { active = null; invalidate() }
     }
-    @Synchronized fun noteWindowTransition() { invalidate() }
-    @Synchronized fun recordRoot(name: String?, nowMs: Long) {
-        if (active == null || name.isNullOrBlank()) { invalidate(); return }
-        if (evidence?.packageName != name) generation++
+    @Synchronized fun recordRoot(root: android.view.accessibility.AccessibilityNodeInfo?,
+                                 nowMs: Long, activeStateChanged: Boolean = false) {
+        if (active == null || root == null) { invalidate(); return }
+        val name = root.packageName?.toString()
+        val generation = identity.sample(name, root.windowId, activeStateChanged)
+        if (generation == null || name == null) {
+            evidence = null
+            return
+        }
         evidence = ForegroundPackageEvidence(name, nowMs, generation)
         if (name != active?.packageName && name != "com.android.systemui" &&
             !name.contains("permissioncontroller", ignoreCase = true))
@@ -1109,7 +1286,7 @@ object LiveForegroundProbe {
     fun lastExternalPackage(): ForegroundPackageEvidence? = lastExternal
     fun activeService(): LiveGestureAccessibilityService? = active
     fun connected(): Boolean = active != null
-    @Synchronized fun invalidate() { generation++; evidence = null }
+    @Synchronized fun invalidate() { identity.clear(); evidence = null }
 }
 
 /**
@@ -1124,9 +1301,15 @@ object LiveInputCoordinator {
         view: VerifiedLiveView,
         tap: VerifiedTapArea,
         nowMs: Long,
+        verifiedAmountChips: Long? = null,
+        turnDeadlineMs: Long? = null,
         acknowledgement: (Boolean) -> Unit
     ): LiveCommandStatus {
         val service = LiveForegroundProbe.activeService() ?: return LiveCommandStatus.REFUSED
+        val sizedAction = desired == LiveAction.BET || desired == LiveAction.RAISE
+        if (sizedAction && (verifiedAmountChips == null || verifiedAmountChips <= 0L ||
+                turnDeadlineMs == null || turnDeadlineMs - nowMs < 160L))
+            return LiveCommandStatus.REFUSED
         if (!LiveGamePermissionGate.permitted() ||
             OperatorStopStore.isStopped(context) ||
             OnDeviceOneWinPreSeatScanner.active())
@@ -1160,7 +1343,9 @@ object LiveInputCoordinator {
         if (initial != LiveCommandStatus.READY_TO_DISPATCH) return initial
         val command = LiveCommand(id, view.handKey, desired, view.captureEpoch,
             view.frameSequence, view.stateFingerprint, nowMs, view.capturedAtMs,
-                    evidence.windowGeneration)
+            evidence.windowGeneration, verifiedAmountChips.takeIf { sizedAction },
+            turnDeadlineMs, screenWager = view.screenWager.takeIf { sizedAction },
+            screenTurn = view.screenTurn)
         service.dispatchVerifiedTap(command, tap, acknowledgement)
         return initial
     }

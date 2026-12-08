@@ -4,11 +4,10 @@ import android.content.Context
 import android.os.SystemClock
 
 /**
- * One guarded 1win lobby-row navigation per operator-armed capture session.
+ * Guarded 1win lobby-row navigation in an operator-armed capture session.
  *
- * It selects an already visible NL Hold'em cash-game table after BOTH:
- *   (a) two agreeing screen OCR observations; and
- *   (b) explicit persisted upper limits on blinds and buy-in.
+ * It selects a visible NL Hold'em row using two agreeing OCR observations.
+ * The buy-in handler independently confirms the table minimum.
  *
  * It only presses the labelled table-entry control. It NEVER confirms a
  * buy-in, transfers a balance, chooses the actual stake or places a bet.
@@ -22,8 +21,7 @@ data class OneWinCashLobbyEntryTicket(
     val windowGeneration: Long,
     val capturedAtMs: Long,
     val anchor: NormalizedTextBox,
-    val tableName: String,
-    val permittedBuyInCapCents: Long
+    val tableName: String
 )
 
 enum class CashLobbySelectionPhase {
@@ -49,60 +47,28 @@ data class CashLobbySelectionStatus(
     val recommended: OneWinLobbyTableChoice? = null
 )
 
-object OneWinCashLobbyLimitsStore {
-    private const val PREFS = "t043_onewin_cash_lobby_limits_v1"
-    private const val MAX_BLIND = "max_blind_cents"
-    private const val MAX_BUYIN = "max_buyin_cents"
-
-    /** Never infer spending limits from balance or the current screenshot. */
-    fun read(context: Context): OneWinCashTableLimits? {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!prefs.contains(MAX_BLIND) || !prefs.contains(MAX_BUYIN)) return null
-        val result = OneWinCashTableLimits(prefs.getLong(MAX_BLIND, 0L),
-            prefs.getLong(MAX_BUYIN, 0L))
-        return result.takeIf { it.valid() }
-    }
-
-    fun save(context: Context, maxBigBlindCents: Long,
-             maxBuyInCents: Long): Boolean {
-        val limits = OneWinCashTableLimits(maxBigBlindCents, maxBuyInCents)
-        if (!limits.valid()) return false
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putLong(MAX_BLIND, maxBigBlindCents)
-            .putLong(MAX_BUYIN, maxBuyInCents).commit()
-    }
-
-    /** Strict decimal dollar input: "4", "4.00", "0.04". */
-    fun parseDollars(raw: String): Long? {
-        val txt = raw.trim().replace(',', '.')
-        if (!Regex("""[0-9]{1,6}(?:\.[0-9]{1,2})?""").matches(txt)) return null
-        val items = txt.split('.')
-        val major = items[0].toLongOrNull() ?: return null
-        val cents = when (items.getOrNull(1)?.length) {
-            null -> 0L
-            1 -> (items[1].toLongOrNull() ?: return null) * 10L
-            2 -> items[1].toLongOrNull() ?: return null
-            else -> return null
-        }
-        return major * 100L + cents
-    }
-}
-
 object OnDeviceCashLobbySelection {
     private var armed = false
     private var dispatched = false
+    private var pendingAutoContinuation = false
     private var pending: OneWinCashLobbyEntryTicket? = null
+    private val entryRetry = CashLobbyEntryRetry()
     private var pendingNavigation: OneWinCashLobbyNavTicket? = null
     private var navSequence = 0L
     private var sorted = false
     private var sortAttempted = false
     private var lastNavigationAtMs = 0L
-    private var navigationOcrRechecks = 0
+    private var awaitingRowSinceMs: Long? = null
     private var pageBeforeSwipe = ""
-    private val pageTracker = OneWinCashLobbyBrowseTracker(18)
+    private const val DEFAULT_MAX_PAGES = 2
+    private const val SEARCH_TIMEOUT_MS = 25_000L
+    private var searchStartedAtMs = 0L
+    private var pageTracker = OneWinCashLobbyBrowseTracker(DEFAULT_MAX_PAGES - 1)
     @Volatile private var current = CashLobbySelectionStatus(
         CashLobbySelectionPhase.OFF, "Автоматический выбор стола выключен")
 
+    @Volatile private var lastTableScores = ""
+    fun tableScoreDiagnostics(): String = lastTableScores
     @Synchronized fun status() = current
     @Synchronized fun scanning(): Boolean = armed && !dispatched &&
         current.phase !in setOf(CashLobbySelectionPhase.OFF,
@@ -110,35 +76,70 @@ object OnDeviceCashLobbySelection {
             CashLobbySelectionPhase.REJECTED, CashLobbySelectionPhase.EXPIRED,
             CashLobbySelectionPhase.SCAN_EXHAUSTED)
 
+    /** Manual seating is never allowed to retire an ambiguous entry gesture. */
+    @Synchronized internal fun retireForManualSeat(): Boolean {
+        if (pending != null || pendingNavigation != null || pendingAutoContinuation ||
+            current.phase == CashLobbySelectionPhase.ENTRY_SUBMITTED ||
+            current.phase == CashLobbySelectionPhase.REJECTED) return false
+        reset("Оператор уже находится за подтверждённым столом")
+        return true
+    }
+
+    /** One continuation for a lobby selection that actually opened a seat search. */
+    @Synchronized fun consumeAutoContinuation(proof: ExternalTurnAttestation): Boolean {
+        val origin = FrameStore.windowOrigin ?: return false
+        if (!pendingAutoContinuation || current.phase != CashLobbySelectionPhase.ENTRY_SUBMITTED ||
+            proof.packageName != origin.observedPackage || proof.epoch != origin.captureEpoch ||
+            proof.windowGeneration != origin.windowGeneration ||
+            !OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(origin)) return false
+        pendingAutoContinuation = false
+        return true
+    }
+
+    @Synchronized internal fun canContinueScreenAuto(): Boolean =
+        pendingAutoContinuation && current.phase == CashLobbySelectionPhase.ENTRY_SUBMITTED
+
+    @Synchronized internal fun markScreenAutoStarted() {
+        pendingAutoContinuation = false
+    }
+
     @Synchronized fun onCaptureTick(nowMs: Long) {
         if (!scanning()) return
+        if (nowMs - searchStartedAtMs >= SEARCH_TIMEOUT_MS) {
+            // Invalidate navigation tickets, never retry an ambiguous gesture.
+            reset("Поиск завершён: за 25 секунд не подтверждён вход в стол")
+            current = CashLobbySelectionStatus(CashLobbySelectionPhase.SCAN_EXHAUSTED,
+                "Поиск завершён: таймаут подтверждения лобби или входа")
+            return
+        }
         val phase = current.phase
-        if (phase in setOf(CashLobbySelectionPhase.WAITING_SORT_MENU,
-                CashLobbySelectionPhase.WAITING_SORTED_LOBBY,
-                CashLobbySelectionPhase.WAITING_SCROLLED_LOBBY) &&
-            lastNavigationAtMs > 0L && nowMs - lastNavigationAtMs > 7_000L) {
-            // A missed OCR frame is NOT a failed navigation. Re-read new
-            // pixels, without re-sending any tap or swipe. Keep a human-readable
-            // count until STOP, window loss or positive screen confirmation.
-            lastNavigationAtMs = nowMs
-            navigationOcrRechecks++
-            current = CashLobbySelectionStatus(phase,
-                "OCR ещё не подтвердил экран после жеста. Повторная проверка #" +
-                    navigationOcrRechecks + "; касание не повторяем")
+        val message = when (phase) {
+            CashLobbySelectionPhase.WAITING_SORT_MENU -> "OCR не подтвердил меню сортировки: " +
+                OnDeviceOneWinCashLobby.diagnosticStatus()
+            CashLobbySelectionPhase.WAITING_SORTED_LOBBY -> "OCR не подтвердил список после сортировки"
+            CashLobbySelectionPhase.WAITING_SCROLLED_LOBBY -> "Новый участок списка после свайпа не подтверждён"
+            else -> return
+        }
+        if (lastNavigationAtMs > 0L && nowMs - lastNavigationAtMs >= 21_000L) {
+            armed = false
+            current = CashLobbySelectionStatus(CashLobbySelectionPhase.SCAN_EXHAUSTED, message)
         }
     }
 
     @Synchronized fun reset(reason: String = "STOP") {
         armed = false
         dispatched = false
+        pendingAutoContinuation = false
         pending = null
+        entryRetry.reset()
         pendingNavigation = null
         navSequence++
+        searchStartedAtMs = 0L
         sorted = false
         sortAttempted = false
         pageBeforeSwipe = ""
         lastNavigationAtMs = 0L
-        navigationOcrRechecks = 0
+        awaitingRowSinceMs = null
         pageTracker.reset()
         current = CashLobbySelectionStatus(CashLobbySelectionPhase.STOPPED, reason)
     }
@@ -149,20 +150,28 @@ object OnDeviceCashLobbySelection {
             OperatorStopStore.isStopped(context) ||
             !FrameStore.isCapturing || CaptureObservationMode.isSpectator() ||
             !LiveGamePermissionGate.permitted() ||
-            OneWinCashLobbyLimitsStore.read(context) == null ||
             LocalPlayerCheckPilot.isActive() ||
             OnDeviceOneWinTableAutoExit.active() ||
             OnDeviceOneWinPreSeatScanner.active() ||
             OnDeviceLiveActionControl.guard.hasUnconfirmedAction()) return false
         pending = null
+        entryRetry.reset()
         pendingNavigation = null
         dispatched = false
+        pendingAutoContinuation = false
         armed = true
-        sortAttempted = false
+        searchStartedAtMs = SystemClock.elapsedRealtime()
+        val pages = context.getSharedPreferences("t043_onewin_cash_lobby_limits_v1", Context.MODE_PRIVATE)
+            .getInt("max_scan_pages", DEFAULT_MAX_PAGES).coerceIn(1, 2)
+        // Inspect up to two additional views after the initial view.
+        pageTracker = OneWinCashLobbyBrowseTracker(pages)
+        // Do not open the dropdown just because the first page is inconclusive.
+        // A menu already visible at startup may still be closed by the existing verified path.
+        sortAttempted = true
         sorted = false
         pageBeforeSwipe = ""
         lastNavigationAtMs = 0L
-        navigationOcrRechecks = 0
+        awaitingRowSinceMs = null
         pageTracker.reset()
         current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY,
             "Ожидается подтверждённый экран кэш-игр 1win")
@@ -231,14 +240,13 @@ object OnDeviceCashLobbySelection {
                     return@synchronized
                 }
                 lastNavigationAtMs = SystemClock.elapsedRealtime()
-                navigationOcrRechecks = 0
+                awaitingRowSinceMs = null
                 when (ticket.action) {
                     OneWinCashLobbyNavAction.OPEN_SORT ->
                         current = CashLobbySelectionStatus(
                             CashLobbySelectionPhase.WAITING_SORT_MENU,
                             "Меню сортировки нажато; ждём 2 совпадающих OCR-кадра")
                     OneWinCashLobbyNavAction.CHOOSE_STAKES_ASC -> {
-                        pageTracker.reset()
                         current = CashLobbySelectionStatus(
                             CashLobbySelectionPhase.WAITING_SORTED_LOBBY,
                             "Выбраны ставки по возрастанию; ждём обновления списка")
@@ -285,12 +293,20 @@ object OnDeviceCashLobbySelection {
     }
 
     @Synchronized fun onConfirmed(context: Context, lobby: OneWinCashLobbySnapshot) {
-        val limits = OneWinCashLobbyLimitsStore.read(context)
-        if (OperatorStopStore.isStopped(context) || limits == null) {
-            reset("Нет установленных денежных лимитов или активен STOP")
+        if (OperatorStopStore.isStopped(context)) {
+            reset("Активен STOP")
             return
         }
-        val choice = OneWinCashLobbySelector.choose(lobby.tables, limits)
+        // Read-only scores never authorize entry.
+        lastTableScores = lobby.visibleRows.joinToString("\n") { row ->
+            val score = OneWinCashLobbySelector.navigationScore(row)
+            "${row.label}: SB/BB=${row.smallBlindCents}/${row.bigBlindCents} " +
+                "MIN/MAX=${row.minBuyInCents}/${row.maxBuyInCents} " +
+                (score.score?.let { "score=$it" } ?: "REJECTED ${score.reasons.firstOrNull()}") +
+                (if (row in lobby.tables) "" else "; OCR 2 кадра не подтверждены")
+        }.take(8192)
+        val eligible = entryRetry.candidates(lobby.tables)
+        val choice = OneWinCashLobbySelector.chooseRanked(eligible)
         if (!armed || dispatched || pending != null) {
             if (!armed && choice != null)
                 current = CashLobbySelectionStatus(CashLobbySelectionPhase.RECOMMENDED,
@@ -301,37 +317,48 @@ object OnDeviceCashLobbySelection {
         }
         if (pendingNavigation != null ||
             current.phase == CashLobbySelectionPhase.WAITING_SORT_MENU) return
+        if (!entryRetry.fresh(lobby.capturedAtMs)) return
         if (current.phase == CashLobbySelectionPhase.WAITING_SORTED_LOBBY) {
             if (lobby.capturedAtMs <= lastNavigationAtMs) return
             sorted = true
-            pageTracker.reset()
             current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY,
                 "Меню закрыто, начинаем сканирование по возрастанию ставок")
         }
         if (current.phase == CashLobbySelectionPhase.WAITING_SCROLLED_LOBBY) {
             if (lobby.capturedAtMs <= lastNavigationAtMs) return
-            if (pageTracker.pageSignature(lobby.tables) == pageBeforeSwipe) return
+            if (choice == null && pageTracker.pageSignature(lobby.visibleRows) == pageBeforeSwipe) return
             current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY,
                 "Получен новый участок списка после свайпа")
         }
         if (current.phase != CashLobbySelectionPhase.WAITING_LOBBY) return
-        if (!sortAttempted) {
-            sortAttempted = true
-            submitNavigation(context, OneWinCashLobbyNavAction.OPEN_SORT,
-                lobby.sourcePackage, lobby.captureEpoch, lobby.windowGeneration,
-                lobby.confirmedAtMs)
-            return
+        val visibleCandidates = entryRetry.candidates(lobby.visibleRows)
+        if (choice == null && OneWinCashLobbySelector.chooseRanked(visibleCandidates) != null) {
+            val since = awaitingRowSinceMs ?: lobby.confirmedAtMs.also { awaitingRowSinceMs = it }
+            if (lobby.confirmedAtMs - since < 2_500L) {
+                current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY,
+                    "Подходящий стол виден. Подтверждаем число игроков и положение кнопки")
+                return
+            }
+        } else {
+            awaitingRowSinceMs = null
         }
-        pageTracker.recordConfirmedPage(lobby.tables)
+        pageTracker.recordConfirmedPage(lobby.visibleRows)
         if (choice == null) {
+            if (!pageTracker.canSwipe() && !sorted && sortAttempted) {
+                // One bounded sort retry, without resetting the swipe budget.
+                sorted = true
+                submitNavigation(context, OneWinCashLobbyNavAction.OPEN_SORT,
+                    lobby.sourcePackage,lobby.captureEpoch,lobby.windowGeneration,lobby.confirmedAtMs)
+                return
+            }
             if (!pageTracker.canSwipe()) {
                 armed = false
                 current = CashLobbySelectionStatus(CashLobbySelectionPhase.SCAN_EXHAUSTED,
                     "Поиск завершён: ${pageTracker.distinctTablesSeen()} разных столов, " +
-                        "${pageTracker.swipesSent} свайпов, подходящих по лимитам нет")
+                        "${pageTracker.swipesSent} свайпов, нет подтверждённых доступных строк; открой Кэш-Игры и проверь OCR")
                 return
             }
-            pageBeforeSwipe = pageTracker.pageSignature(lobby.tables)
+            pageBeforeSwipe = pageTracker.pageSignature(lobby.visibleRows)
             submitNavigation(context, OneWinCashLobbyNavAction.SWIPE_UP,
                 lobby.sourcePackage, lobby.captureEpoch, lobby.windowGeneration,
                 lobby.confirmedAtMs)
@@ -346,11 +373,10 @@ object OnDeviceCashLobbySelection {
         val ticket = OneWinCashLobbyEntryTicket(
             choice.table.stableKey(), lobby.sourcePackage, lobby.captureEpoch,
             lobby.windowGeneration, lobby.confirmedAtMs,
-            choice.table.buyInOcrBox, choice.table.label,
-            choice.permittedBuyInCapCents)
+            choice.table.buyInOcrBox, choice.table.label)
         pending = ticket
         current = CashLobbySelectionStatus(CashLobbySelectionPhase.RECOMMENDED,
-            "Выбран стол ${choice.table.label}; навигация без подтверждения бай-ина",
+            "Выбран стол ${choice.table.label}; рейтинг и допустимость проверены; вход один раз",
             choice)
         val service = LiveForegroundProbe.activeService()
         if (service == null) {
@@ -359,14 +385,23 @@ object OnDeviceCashLobbySelection {
                 "Служба Accessibility не подключена", choice)
             return
         }
-        service.offerOneWinCashLobbyEntry(ticket) { accepted ->
+        service.offerOneWinCashLobbyEntry(ticket) { submission ->
             synchronized(this) {
                 if (pending != ticket || !armed) return@synchronized
                 pending = null
+                if (entryRetry.record(submission, ticket.tableName, SystemClock.elapsedRealtime())) {
+                    awaitingRowSinceMs = null
+                    val reason = "Android не отправил жест входа в ${choice.table.label}; нужен свежий кадр лобби"
+                    OnDeviceAnalysisReport.event(context, "lobby", reason)
+                    current = CashLobbySelectionStatus(CashLobbySelectionPhase.WAITING_LOBBY, reason)
+                    return@synchronized
+                }
                 dispatched = true
                 armed = false
+                val accepted = submission == CashLobbyEntrySubmission.SUBMITTED
                 val seatingStarted = accepted && OnDeviceOneWinPreSeatScanner.start(
                     context, chooseSeat = true, expectedTable = choice.table)
+                pendingAutoContinuation = seatingStarted
                 current = CashLobbySelectionStatus(
                     if (seatingStarted) CashLobbySelectionPhase.ENTRY_SUBMITTED
                     else CashLobbySelectionPhase.REJECTED,

@@ -107,6 +107,14 @@ android {
     }
 }
 
+// Robolectric resolves its instrumented Android SDK at test runtime, outside
+// Gradle's repositories. Use Maven Central's canonical endpoint instead of
+// repo1 (CI XML records HTTP 429 fetching android-all-instrumented).
+// No test filtering, version changes or checksum verification changes.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+}
+
 dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

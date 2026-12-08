@@ -153,4 +153,46 @@ class OneWinMinimumBuyInPolicyTest {
         assertEquals(box(65,305,210,26),parsed.minButtonBox)
         assertEquals(160L,parsed.minimumCents)
     }
+
+    @Test fun uncappedSeatingUsesOnlyTheVerifiedMinimum() {
+        val openDialog = reading(value = 800L, debit = 800L, minimum = 800L, available = 5960L)
+            .copy(smallBlindCents = 10L, bigBlindCents = 20L, maximumCents = 2000L)
+        val decision = OneWinMinimumBuyInPolicy.evaluate(openDialog, false)
+        assertEquals(OneWinMinBuyInStep.PRESS_OK, decision.step)
+        assertEquals(800L, decision.amountCents)
+        assertEquals(OneWinMinBuyInStep.PRESS_MIN,
+            OneWinMinimumBuyInPolicy.evaluate(openDialog.copy(inputCents = 1000L, debitCents = 1000L), false).step)
+        assertEquals(OneWinMinBuyInStep.RECHECK_OCR,
+            OneWinMinimumBuyInPolicy.evaluate(openDialog.copy(debitCents = 801L), false).step)
+        assertEquals(OneWinMinBuyInStep.RECHECK_OCR,
+            OneWinMinimumBuyInPolicy.evaluate(openDialog.copy(availableCents = 799L), false).step)
+    }
+
+
+    @Test fun bothReportedDialogsAcceptTheMinimumWhenOcrIncludesTheStopLabel() {
+        for ((blinds, min, max) in listOf(
+            Triple("0.02 $/0.04 $", "1.60 $", "4 $"),
+            Triple("0.25 $/0.50 $", "20 $", "50 $")
+        )) {
+            val lines = listOf(
+                PositionedOcrLine("Бай-Ин", box(42, 62)),
+                PositionedOcrLine("Холдем NL $blinds STOP", box(503, 131, 440)),
+                PositionedOcrLine("Доступно средств", box(114, 181, 266)),
+                PositionedOcrLine("59.45 $", box(502, 181)),
+                PositionedOcrLine("С вашего счета будет списано: $min", box(114, 232, 553)),
+                PositionedOcrLine("Мин $min", box(95, 307, 136)),
+                PositionedOcrLine(min, box(356, 307, 130)),
+                PositionedOcrLine("Макс $max", box(769, 307, 150)),
+                PositionedOcrLine("Ок", box(480, 948, 42))
+            )
+            val reading = OneWinBuyInDialogParser.read(lines)
+            assertEquals(OneWinBuyInReadingStatus.VERIFIED, reading.status)
+            assertEquals(OneWinMinBuyInStep.PRESS_OK, OneWinMinimumBuyInPolicy.evaluate(reading, false).step)
+            val obscured = lines.toMutableList().apply {
+                this[1] = PositionedOcrLine("Холдем NL 0.25 $/ STOP", box(503, 131, 440))
+            }
+            assertEquals(OneWinBuyInReadingStatus.INCOMPLETE, OneWinBuyInDialogParser.read(obscured).status)
+        }
+    }
+
 }

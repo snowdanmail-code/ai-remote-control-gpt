@@ -31,7 +31,10 @@ class AtomicFramePublicationSourceTest(unittest.TestCase):
         self.assertIn('FrameStore.lastCards = signal', self.service)
 
     def test_predicate_rechecks_stop_visibility_and_root(self):
-        self.assertEqual(self.service.count('windowStillMatches(origin, rootEvidence)'), 5)  # spectator board and independent spectator OCR both check root
+        self.assertEqual(self.service.count('windowStillMatches(origin, rootEvidence)'), 6)
+        lobby = self.service.split('OnDeviceOneWinCashLobby.offer(', 1)[1].split('val surface', 1)[0]
+        self.assertIn('AppVisibilityGate.canPublish(visibilityTicket)', lobby)
+        self.assertIn('windowStillMatches(origin, rootEvidence)', lobby)
         self.assertGreaterEqual(self.service.count('AppVisibilityGate.canPublish(visibilityTicket)'), 3)
         self.assertIn('!OperatorStopStore.isStopped(applicationContext)', self.service)
 

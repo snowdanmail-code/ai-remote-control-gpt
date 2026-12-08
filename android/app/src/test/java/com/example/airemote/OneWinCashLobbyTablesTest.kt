@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OneWinCashLobbyTablesTest {
+    @Test fun nearlyEmptyTableIsRejectedAtLobbyAndAfterOpening() {
+        val limits = OneWinCashTableLimits(2, 80)
+        val fullEnough = OneWinCashLobbyParser.read(screenshotOcr()).tables
+            .single { it.label.startsWith("Lubbock") }
+        assertNull(OneWinCashLobbySelector.choose(listOf(fullEnough.copy(occupiedSeats = 2)), limits))
+        assertNull(OneWinCashLobbySelector.choose(listOf(fullEnough.copy(occupiedSeats = 3)), limits))
+        assertNotNull(OneWinCashLobbySelector.choose(listOf(fullEnough.copy(occupiedSeats = 4)), limits))
+        assertNotNull(OneWinCashLobbySelector.choose(listOf(fullEnough), limits))
+        assertTrue(OneWinCashLobbySelector.tooFewPlayers(6, 3, limits))
+        assertFalse(OneWinCashLobbySelector.tooFewPlayers(6, 2, limits))
+        assertFalse(OneWinCashLobbySelector.tooFewPlayers(6, 1, limits))
+        assertFalse(OneWinCashLobbySelector.tooFewPlayers(6, 0, limits))
+    }
+
     private fun line(text: String, x: Int, y: Int,
                      width: Int = 130, height: Int = 18) =
         PositionedOcrLine(text, NormalizedTextBox(x, y, x + width, y + height))
@@ -41,6 +55,68 @@ class OneWinCashLobbyTablesTest {
         line("5/6", 515, 579, 110),
         line("0.01$/0.02$", 737, 579, 215)
     )
+
+    @Test fun changingOccupancyConfirmsLobbyBeforeItConfirmsATable() {
+        val limits = OneWinCashTableLimits(2, 80)
+        val affordable = OneWinCashLobbyParser.read(screenshotOcr()).tables.last()
+        val expensive = affordable.copy(label = "Expensive #1", minBuyInCents = 200)
+        val first = listOf(affordable.copy(occupiedSeats = 2), expensive)
+        val second = listOf(affordable.copy(occupiedSeats = 4), expensive.copy(occupiedSeats = 3))
+
+        val changing = requireNotNull(OneWinCashLobbySelector.confirmPage(first, second))
+        assertEquals(second, changing.visibleRows)
+        assertTrue(changing.confirmedRows.isEmpty())
+        assertNull(OneWinCashLobbySelector.choose(changing.confirmedRows, limits))
+        assertNotNull(OneWinCashLobbySelector.choose(changing.visibleRows, limits))
+
+        val third = listOf(second.first(), expensive.copy(occupiedSeats = 4))
+        val verified = requireNotNull(OneWinCashLobbySelector.confirmPage(second, third))
+        assertEquals(second.first(), OneWinCashLobbySelector.choose(verified.confirmedRows, limits)?.table)
+        assertNull(OneWinCashLobbySelector.confirmPage(first,
+            second.map { it.copy(label = "Other " + it.label) }))
+    }
+
+    @Test fun stableEligibleRowSurvivesChangesElsewhereInLobby() {
+        val first = OneWinCashLobbyParser.read(screenshotOcr()).tables
+        val target = first.single { it.label.startsWith("Lubbock") }
+        val second = listOf(first.first().copy(occupiedSeats = 4), target.copy(averagePotCents = 77L))
+        val stable = OneWinCashLobbySelector.stableRows(first, second)
+        assertEquals(1, stable.size)
+        assertEquals(target.label,
+            OneWinCashLobbySelector.choose(stable, OneWinCashTableLimits(2, 80))?.table?.label)
+        assertTrue(OneWinCashLobbySelector.stableRows(first,
+            listOf(target.copy(occupiedSeats = target.totalSeats))).isEmpty())
+        val moved = target.buyInOcrBox.copy(top = target.buyInOcrBox.top + 40,
+            bottom = target.buyInOcrBox.bottom + 40)
+        assertTrue(OneWinCashLobbySelector.stableRows(first, listOf(target.copy(buyInOcrBox = moved))).isEmpty())
+    }
+
+    @Test fun recoveredPortraitRowFromGalaxyLobbyMatchesTheSavedLimits() {
+        val lines = listOf(
+            line("Кэш-Игры", 409, 62, 175, 19),
+            line("64 Столы", 429, 118, 143, 15),
+            line("ХОЛДЕМ NL", 56, 522, 151, 13),
+            line("Бай-ин:", 800, 525, 86, 11),
+            line("0.80 $/2 $", 777, 542, 127, 13),
+            line("Lubbock MJP #10", 53, 551, 269, 15),
+            line("Средний банк: 0.39 $", 50, 585, 283, 12),
+            line("5/6", 544, 585, 47, 13),
+            line("0.01 $/0.02 $", 783, 585, 156, 13)
+        )
+        val result = OneWinCashLobbyParser.read(lines)
+        assertTrue(result.headerVerified)
+        val row = requireNotNull(OneWinCashLobbySelector.choose(result.tables, OneWinCashTableLimits(2, 80)))
+        assertEquals("Lubbock MJP #10", row.table.label)
+        assertEquals(80L, row.permittedBuyInCapCents)
+    }
+
+    @Test fun decorativeSymbolsDoNotChangeLobbyAmounts() {
+        val original = OneWinCashLobbyParser.read(screenshotOcr())
+        for (glyph in listOf("", "€", "₽", "₴")) {
+            val lines = screenshotOcr().map { it.copy(text = it.text.replace("$", glyph)) }
+            assertEquals(original, OneWinCashLobbyParser.read(lines))
+        }
+    }
 
     @Test fun suppliedLobbyHasFourIndependentlyParsedRows() {
         val scan = OneWinCashLobbyParser.read(screenshotOcr())

@@ -75,7 +75,7 @@ object RealFrameRegionScenarios {
         )).fields.single().amountMinorUnits==null, "abbreviations rejected")
         ck(money.inspect(ticket(4,1600),1080,2340,1650, listOf(
             PositionedOcrLine("0.17 €", bounds(380,427,510,470))
-        )).fields.single().amountMinorUnits==null, "different currency rejected")
+        )).fields.single().amountMinorUnits==17L, "currency glyph does not classify the amount")
         ck(!parsed.authorizesAction && !parsed.canCommitOpponentHistory,
             "real-currency OCR cannot trigger actions or learning")
         val timerReader = RealFrameRegionDiagnostics()

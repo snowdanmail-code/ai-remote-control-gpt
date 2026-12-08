@@ -5,21 +5,13 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import java.io.ByteArrayOutputStream
 
-data class OneWinRecordedUiSnapshot(
-    val sourcePackage: String,
-    val captureEpoch: Long,
-    val windowGeneration: Long,
-    val frameSequence: Long,
-    val confirmedAtMs: Long,
-    val reading: OneWinRecordedTableUiReading
-)
-
 /**
  * Local rus+eng OCR diagnostic for the actual 1win table, independent of
  * the Latin-only card/action OCR pipeline. It NEVER produces gestures.
  * The same native Tesseract worker is shared with lobby/exit diagnostics,
  * so the work is bounded to a narrow lower-screen crop and one
- * scan approximately every 1.2 seconds when the OCR worker is free.
+ * scan every 1.2 seconds, or 650 ms in active player mode when the worker is free.
+ * Two-frame confirmation is unchanged.
  */
 object OnDeviceOneWinRecordedTableUi {
     private const val INTERVAL_MS = 1_200L
@@ -27,6 +19,7 @@ object OnDeviceOneWinRecordedTableUi {
     private var generation = 0L
     private var lastStarted = -INTERVAL_MS
     private var busy = false
+    private var previousCapturedAtMs = -1L
     private val detector = OneWinRecordedTableUiConsistency()
     @Volatile private var latestResult: OneWinRecordedUiSnapshot? = null
     @Volatile var lastStatus = "Видео-интерфейс 1win ещё не распознавался"
@@ -40,6 +33,7 @@ object OnDeviceOneWinRecordedTableUi {
         generation++
         busy = false
         detector.reset()
+        previousCapturedAtMs = -1L
         lastStarted = -INTERVAL_MS
         latestResult = null
         lastStatus = "Сеанс экранного распознавания сброшен"
@@ -57,7 +51,8 @@ object OnDeviceOneWinRecordedTableUi {
             origin.windowGeneration == null) return
         val token: Long
         synchronized(this) {
-            if (busy || atMs - lastStarted < INTERVAL_MS) return
+            val interval = if (OnDeviceAutonomousRuntime.screenModeActive()) 650L else INTERVAL_MS
+            if (busy || atMs - lastStarted < interval) return
             token = generation
             busy = true
             lastStarted = atMs
@@ -120,10 +115,15 @@ object OnDeviceOneWinRecordedTableUi {
                     requireNotNull(origin.windowGeneration))
                 val reading = detector.observe(
                     proof, OneWinRecordedCashTableUi.read(normalized))
+                val firstCapturedAtMs = previousCapturedAtMs
+                previousCapturedAtMs = proof.capturedAtMs
                 latestResult = if (reading.panel != OneWinRecordedTablePanel.UNKNOWN)
                     OneWinRecordedUiSnapshot(proof.sourcePackage, proof.captureEpoch,
-                        proof.windowGeneration, proof.frameSequence, now, reading)
+                        proof.windowGeneration, proof.frameSequence, now, reading,
+                        firstCapturedAtMs, proof.capturedAtMs)
                 else null
+                latestResult?.takeIf { it.reading.panel == OneWinRecordedTablePanel.BET_SIZE_EDITOR }
+                    ?.let { LiveForegroundProbe.activeService()?.offerVerifiedBetEditor(it) }
                 lastStatus = if (latestResult == null)
                     "Ожидаем повторное совпадение: " + reading.evidence
                 else "Подтверждена экранная панель " + reading.panel +

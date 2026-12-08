@@ -83,7 +83,7 @@ class SeatVisualDiagnostics(
         SeatCueAction.CALL to setOf("call", "колл"),
         SeatCueAction.BET to setOf("bet", "ставка"),
         SeatCueAction.RAISE to setOf("raise", "рейз", "повысил"),
-        SeatCueAction.ALL_IN to setOf("all-in", "all in", "олл-ин")
+        SeatCueAction.ALL_IN to setOf("all-in", "all in", "allin", "олл-ин", "олл ин", "олл-инн", "ва-банк")
     )
 
     @Synchronized fun inspect(ticket: OcrFrameTicket, lines: List<PositionedOcrLine>,

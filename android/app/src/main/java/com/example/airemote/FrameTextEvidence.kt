@@ -24,8 +24,13 @@ data class NumericLabelCandidate(
     val kind: NumericCandidateKind,
     val amount: Long,
     val box: NormalizedTextBox,
-    val text: String
-)
+    val text: String,
+    val fractionalHundredths: Int = 0
+) {
+    val wholeAmountOrNull: Long? get() = amount.takeIf { fractionalHundredths == 0 }
+    val displayAmount: String get() = if (fractionalHundredths == 0) amount.toString() else
+        "$amount.${fractionalHundredths.toString().padStart(2, '0')}"
+}
 
 /** Diagnostic-only parse of ML Kit line rectangles.
  * No OCR label confirms source/app/table/hand/turn and this API cannot authorize tapping.
@@ -46,17 +51,9 @@ object FrameTextEvidence {
         ExactActionCandidate.RAISE to Regex("(?:raise|рейз|повысить)", RegexOption.IGNORE_CASE),
         ExactActionCandidate.CONFIRM to Regex("(?:confirm|подтвердить|готово)", RegexOption.IGNORE_CASE)
     )
-    // Integer-only chips. Decimal separators or currency formatting are deliberately not inferred.
-    // Accept a single integer or groups separated by spaces, exactly 3 digits per group.
-    private const val AMOUNT = "([0-9]{1,9}|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3}){1,3})"
-    private val potPattern = Regex("(?:pot|банк)\\s*[:=]?\\s*$AMOUNT", RegexOption.IGNORE_CASE)
-    private val callPattern = Regex("(?:call|колл|уравнять|ответить)\\s*[:=]?\\s*$AMOUNT", RegexOption.IGNORE_CASE)
-    private val timerPattern = Regex("(?:time|timer|время|таймер)\\s*[:=]?\\s*([0-9]{1,3})\\s*(?:s|sec|сек|с)?", RegexOption.IGNORE_CASE)
-
-    private fun parseInteger(text: String): Long? {
-        val compact = text.replace(" ", "").replace("\u00a0", "").replace("\u202f", "")
-        return compact.toLongOrNull()?.takeIf { it in 0..999_999_999_999L }
-    }
+    private val timerPattern = Regex("""(?:time|timer|время|таймер)\s*[:=]?\s*([0-9]{1,3})\s*(?:s|sec|сек|с)?""", RegexOption.IGNORE_CASE)
+    private val startsNumericLabel = Regex("""^(?:pot|банк|call|колл|уравнять|ответить|time|timer|время|таймер)\b""",
+        RegexOption.IGNORE_CASE)
 
     fun parse(lines: List<PositionedOcrLine>): FrameTextInterpretation {
         val actions = mutableListOf<ActionLabelCandidate>()
@@ -85,22 +82,23 @@ object FrameTextEvidence {
                     else rejected.add("Название кнопки не в ожидаемой области")
                 } else if (matching.size > 1) rejected.add("Несколько несовместимых значений кнопки")
             }
-            val numeric = listOf(
-                Triple(NumericCandidateKind.POT, potPattern, centerY in 100..910),
-                Triple(NumericCandidateKind.CALL_AMOUNT, callPattern, centerY in 915..985 && centerX in 334..666),
-                Triple(NumericCandidateKind.TIMER_SECONDS, timerPattern, centerY in 700..985)
-            )
-            for ((kind, pattern, inRegion) in numeric) {
-                val match = pattern.matchEntire(raw) ?: continue
-                if (!inRegion) { rejected.add("Число за пределами зоны ${kind.name}"); continue }
-                val value = parseInteger(match.groupValues[1])
-                if (value == null || (kind == NumericCandidateKind.TIMER_SECONDS && value > 120L)) {
-                    rejected.add("Некорректный формат или значение ${kind.name}")
-                } else numbers.add(NumericLabelCandidate(kind, value, line.box, raw))
-            }
-            // Partial/corrupted numeric labels do not get converted to zero or rounded.
-            if (Regex("^(?:pot|банк|call|колл|time|timer|время|таймер)\\b", RegexOption.IGNORE_CASE)
-                    .containsMatchIn(raw) && numeric.none { (_, p, _) -> p.matches(raw) }) {
+            val chips = VirtualChipDisplayParser.parseLabel(raw)
+            val timer = timerPattern.matchEntire(raw)?.groupValues?.get(1)?.toLongOrNull()
+            if (chips != null) {
+                val inRegion = when (chips.kind) {
+                    NumericCandidateKind.POT -> centerY in 100..910
+                    NumericCandidateKind.CALL_AMOUNT -> centerY in 915..985 && centerX in 334..666
+                    NumericCandidateKind.TIMER_SECONDS -> false
+                }
+                if (inRegion) numbers.add(NumericLabelCandidate(chips.kind,
+                    chips.hundredths / 100L, line.box, raw, (chips.hundredths % 100L).toInt()))
+                else rejected.add("Число за пределами зоны ${chips.kind.name}")
+            } else if (timer != null) {
+                if (timer <= 120L && centerY in 700..985)
+                    numbers.add(NumericLabelCandidate(NumericCandidateKind.TIMER_SECONDS, timer, line.box, raw))
+                else rejected.add("Некорректное положение или значение таймера")
+            } else if (startsNumericLabel.containsMatchIn(raw) &&
+                fullAction.none { (_, pattern) -> pattern.matches(raw) }) {
                 rejected.add("Неоднозначная подпись или число")
             }
         }

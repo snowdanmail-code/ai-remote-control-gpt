@@ -8,13 +8,18 @@ import android.content.Context
 object OperatorStopStore {
     private const val PREFS = "operator_control_v1"
     private const val STOPPED = "emergency_stopped"
+    @Volatile private var stopRevision = 0L
+
+    fun revision(): Long = stopRevision
 
     fun isStopped(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(STOPPED, true)
 
     /** commit() is synchronous: do not race an in-flight session against an asynchronous write. */
-    fun stop(context: Context): Boolean {
+    @Synchronized fun stop(context: Context): Boolean {
+        stopRevision++
         // Revoke dispatch authorization before any possible slow strategy work.
+        SnowdenTrainingRun.cancel()
         OnDeviceLiveActionControl.stop()
         LiveGamePermissionGate.revoke()
         LiveForegroundProbe.invalidate()
@@ -28,10 +33,12 @@ object OperatorStopStore {
         val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(STOPPED, true).commit()
         OnDeviceIncidentRecorder.record(context, IncidentCode.OPERATOR_STOP, IncidentSeverity.INFO)
+        OnDeviceAnalysisReport.event(context,"stop","STOP; authorization revoked")
         return saved
     }
 
-    fun armFromOperator(context: Context): Boolean {
+    @Synchronized fun armFromOperator(context: Context, expectedRevision: Long? = null): Boolean {
+        if (expectedRevision != null && expectedRevision != stopRevision) return false
         // Operator consent must persist before any volatile dispatch gate is armed.
         if (OnDeviceLiveActionControl.guard.hasUnconfirmedAction()) return false
         val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()

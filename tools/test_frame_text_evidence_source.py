@@ -44,7 +44,7 @@ class OcrEvidenceIntegrationSourceTest(unittest.TestCase):
         parser = (ROOT / 'FrameTextEvidence.kt').read_text()
         self.assertIn('groupBy { it.kind }.filterValues { it.size == 1 }', parser)
         self.assertIn('toLongOrNull()', parser)
-        self.assertIn('kind == NumericCandidateKind.TIMER_SECONDS && value > 120L', parser)
+        self.assertIn('timer <= 120L', parser)
 
     def test_version_is_unique_and_forward(self):
         gradle = (BASE / 'android/app/build.gradle.kts').read_text()

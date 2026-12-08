@@ -1,0 +1,10 @@
+Recorded frame: Screen_Recording_20261113_030422.mp4, 96.000s, 1080x2340.
+Visual labels: Мин / 1/2 / Банк / Макс / Подтвердить 0.10 $.
+Tesseract rus+eng PSM 7, grayscale autocontrast, 3x crop:
+label bounds x=.65..94 y=.937..96: Подтвердить
+Broad numeric crop returned empty or 0.105 (FAIL, cannot use).
+Digit-only crop x=.736..817 y=.955..975, autocontrast, threshold 180,
+invert, 3x, white border 24 px, eng PSM7 numeric whitelist: 0.10.
+This is evidence on a single recorded frame. Narrow crop may truncate
+other amounts; no amount verification or authority to dispatch is inferred.
+No explicit ALL-IN button and no unambiguous total/additional qualifier.

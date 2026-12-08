@@ -98,7 +98,7 @@ object LivePlayerModelContextAssembler {
             .distinct().sorted() else emptyList()
         val numbers = if (agreed) ocr.interpretation.numbers
             .groupBy { it.kind }.filterValues { it.size == 1 }
-            .mapValues { it.value.single().amount } else emptyMap()
+            .mapValues { it.value.single().wholeAmountOrNull } else emptyMap()
         return LivePlayerModelContext(frame.captureEpoch, frame.seq,
             frame.capturedAtMs, hole, board, stage,
             actions, numbers[NumericCandidateKind.POT],

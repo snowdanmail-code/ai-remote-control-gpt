@@ -50,6 +50,29 @@ object VerifiedTurnBindingScenarios {
             closed,1450,false,true).status == TurnBindingStatus.CONSISTENT_READ_ONLY)
         checkTrue(settledGate.inspect(settledProof,closedView,"com.vendor.test",5,
             closed,1451,false,false).status == TurnBindingStatus.REJECTED)
+        // A slow receipt can arrive within the command deadline after the
+        // normal pre-action frame gap has expired.
+        val delayedProof = settledProof.copy(capturedAtMs = 4150, expiresAtMs = 5000)
+        val delayedView = closedView.copy(capturedAtMs = 4150)
+        val ticket = VerifiedEffectTicket("command", proof.handId, LiveAction.CHECK,
+            proof.epoch, delayedView.frameSequence, delayedView.stateFingerprint, 5000, 1)
+        fun inspectDelayedResult(resultProof: ExternalTurnAttestation, resultView: VerifiedLiveView,
+                                 stopped: Boolean = false): TurnBindingStatus {
+            val resultGate = VerifiedTurnBinding(ExternalAttestationVerifier { true })
+            resultGate.inspect(proof, view, proof.packageName, 5, visual, 1100, false)
+            resultGate.inspect(next, nextView, proof.packageName, 5,
+                visual.copy(latestFrame = 11), 1250, false)
+            return resultGate.inspect(resultProof, resultView, proof.packageName, 5,
+                closed, 4200, stopped, awaitingAuthenticatedEffect = true).status
+        }
+        val viewWithTicket = delayedView.copy(verifiedEffectTicket = ticket)
+        checkTrue(inspectDelayedResult(delayedProof, viewWithTicket) ==
+            TurnBindingStatus.CONSISTENT_READ_ONLY)
+        checkTrue(inspectDelayedResult(delayedProof, delayedView) == TurnBindingStatus.REJECTED)
+        checkTrue(inspectDelayedResult(delayedProof.copy(turnId = "another-turn"), viewWithTicket) ==
+            TurnBindingStatus.REJECTED)
+        checkTrue(inspectDelayedResult(delayedProof, viewWithTicket, stopped = true) ==
+            TurnBindingStatus.REJECTED)
         val badGate = VerifiedTurnBinding(ExternalAttestationVerifier { false })
         checkTrue(badGate.inspect(proof,view,"com.vendor.test",5,visual,1100,false).status == TurnBindingStatus.REJECTED)
         val viewport=CaptureViewport(1080,2340,1080,2340,0,0,1080,2340)

@@ -50,9 +50,9 @@ object OnDeviceSpectatorOcr {
                         outcome.onSuccess { result ->
                             val parsed = FrameTextEvidence.parse(result.lines)
                             val pot = parsed.numbers.singleOrNull { it.kind ==
-                                NumericCandidateKind.POT }?.amount
+                                NumericCandidateKind.POT }?.wholeAmountOrNull
                             val call = parsed.numbers.singleOrNull { it.kind ==
-                                NumericCandidateKind.CALL_AMOUNT }?.amount
+                                NumericCandidateKind.CALL_AMOUNT }?.wholeAmountOrNull
                             hint = SpectatorNumericHint(ticket.captureEpoch,
                                 ticket.frameSequence, pot, call, parsed.rejected.size, doneMs)
                             FrameStore.spectatorNumericHint = hint

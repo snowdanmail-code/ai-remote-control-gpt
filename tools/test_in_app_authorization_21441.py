@@ -41,5 +41,5 @@ class InAppAuthContracts(unittest.TestCase):
   self.assertIn('versionCode = 75',G)
   self.assertIn('applicationIdSuffix = ".dev"',G)
   self.assertIn('СТОП',UI)
-  self.assertIn('вкладку OpenAI',UI)
+  self.assertIn('на официальном сайте OpenAI',UI)
 if __name__=='__main__': unittest.main()

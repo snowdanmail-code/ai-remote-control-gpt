@@ -107,20 +107,19 @@ class AuthenticatedPlayerFrameJoiner(
             calibrated.any { it.first !in authenticated.legalActions })
             return refuse("Надписи, доступные действия и реальные области кнопок расходятся")
         val taps = calibrated.toMap()
-        // Decorated CALL 0.02 $ must exactly match the authenticated call
-        // amount (stored in hundredths). Do not round, invent a currency
-        // conversion, or silently ignore malformed displayed numbers.
-        val displayedCall = controlStrip.stable.singleOrNull {
-            it.action == ExactActionCandidate.CALL
-        }?.observedText
-        if (displayedCall != null &&
-            displayedCall.any { it.isDigit() }) {
-            val parsed = VirtualChipDisplayParser.parseLabel(displayedCall)
-            if (parsed?.kind != NumericCandidateKind.CALL_AMOUNT ||
-                parsed.hundredths != authenticated.callHundredths)
-                return refuse("Надпись CALL расходится с подписанной суммой условных фишек")
-        }
         val selected = authenticated.selectedBetHundredths
+        for ((action, tap) in taps) {
+            val expectedAmount = when (action) {
+                LiveAction.CALL -> authenticated.callHundredths
+                LiveAction.BET, LiveAction.RAISE -> selected
+                else -> continue
+            }
+            if (tap.recognizedLabel.any { it.isDigit() }) {
+                val displayed = VirtualChipDisplayParser.parseActionAmount(tap.recognizedLabel, action)
+                if (displayed == null || displayed != expectedAmount)
+                    return refuse("Сумма на кнопке ${action.name} расходится с подписанным состоянием")
+            }
+        }
         val min = authenticated.minBetHundredths
         val max = authenticated.maxBetHundredths
         if (authenticated.legalActions.any { it == LiveAction.RAISE || it == LiveAction.BET } &&

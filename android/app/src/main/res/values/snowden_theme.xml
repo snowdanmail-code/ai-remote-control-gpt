@@ -1,0 +1,9 @@
+<resources>
+    <style name="SnowdenTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/snowden_night</item>
+        <item name="android:statusBarColor">@color/snowden_night</item>
+        <item name="android:navigationBarColor">@color/snowden_night</item>
+        <item name="android:colorAccent">@color/snowden_accent</item>
+    </style>
+    <style name="SnowdenLaunchTheme" parent="SnowdenTheme"/>
+</resources>

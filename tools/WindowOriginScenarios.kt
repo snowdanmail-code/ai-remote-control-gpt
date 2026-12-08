@@ -49,7 +49,27 @@ object WindowOriginScenarios {
         check(!ordered.observe(sample(seq=2, at=1000, source=root(at=950))).safeForLocalDiagnostics, "Time regression")
         t.reset()
         check(!t.observe(sample(seq=9, at=3000, source=root(at=2970))).safeForLocalDiagnostics, "Explicit reset")
-        check(passed == 24, "Unexpected test count $passed")
+        val identity = ActiveRootIdentity()
+        val game = "example.virtual.lobby"
+        val lobbyGeneration = requireNotNull(identity.sample(game, 41))
+        val lobbyTracker = fresh()
+        lobbyTracker.observe(sample(source = root(game, 1000, lobbyGeneration)))
+        val lobbyRoot = root(game, 1350, lobbyGeneration)
+        val lobbyFrame = lobbyTracker.observe(sample(seq = 2, at = 1450, source = lobbyRoot))
+        check(lobbyFrame.safeForLocalDiagnostics, "Lobby captured after two active-root samples")
+        // An overlay notification triggers a sample, but the active root has not changed.
+        val afterOverlay = requireNotNull(identity.sample(game, 41))
+        check(afterOverlay == lobbyGeneration, "Overlay event preserves the active lobby binding")
+        check(lobbyTracker.stillSameRoot(lobbyFrame, lobbyRoot, root(game, 1470, afterOverlay), 1500),
+            "An OCR callback can publish across an unrelated window notification")
+        val modal = requireNotNull(identity.sample(game, 42))
+        check(!lobbyTracker.stillSameRoot(lobbyFrame, lobbyRoot, root(game, 1480, modal), 1500),
+            "New active dialog invalidates the pending OCR frame even in the same package")
+        val navigation = requireNotNull(identity.sample(game, 42, activeStateChanged = true))
+        check(navigation != modal, "Active in-window state changes invalidate prior bindings")
+        check(identity.sample(game, -1) == null, "No active window identity cannot authorize a frame")
+        check(identity.sample(game, 41) != lobbyGeneration, "Returning to the old root uses a new generation")
+        check(passed == 31, "Unexpected test count $passed")
         println("WindowOriginScenarios: $passed OK")
     }
 }

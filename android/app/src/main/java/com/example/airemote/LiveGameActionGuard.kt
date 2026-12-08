@@ -24,7 +24,10 @@ data class VerifiedLiveView(
     /** Must be backed by a verified post-tap event, not merely a changed animation. */
     /** Legacy diagnostic flag: not sufficient to confirm an OS/game action. */
     val actionEffectVerified: Boolean = false,
-    val verifiedEffectTicket: VerifiedEffectTicket? = null
+    val verifiedEffectTicket: VerifiedEffectTicket? = null,
+    val screenEffectFrame: OcrFrameTicket? = null,
+    val screenWager: ScreenWager? = null,
+    val screenTurn: Boolean = false
 )
 
 data class LiveCommand(
@@ -36,13 +39,19 @@ data class LiveCommand(
     val stateFingerprint: String,
     val createdMs: Long,
     val sourceCapturedAtMs: Long = createdMs,
-    val expectedWindowGeneration: Long = -1L
+    val expectedWindowGeneration: Long = -1L,
+    val verifiedWagerChips: Long? = null,
+    val verifiedWagerDeadlineMs: Long? = null,
+    val screenWager: ScreenWager? = null,
+    val screenTurn: Boolean = false
 )
 
 /** Block duplicate dispatch even when Android callback or network response is delayed. */
 class LiveGameActionGuard(private val maximumFrameAgeMs: Long = 1_600L,
                           private val acknowledgementTimeoutMs: Long = 4_000L,
                           private val effectTicketVerifier: (VerifiedEffectTicket, LiveCommand, VerifiedLiveView, Long) -> Boolean =
+                              { _, _, _, _ -> false },
+                          private val screenEffectVerifier: (LiveCommand, OcrFrameTicket, VerifiedLiveView, Long) -> Boolean =
                               { _, _, _, _ -> false }) {
     private var emergencyStopped = true
     private var pending: LiveCommand? = null
@@ -85,9 +94,22 @@ class LiveGameActionGuard(private val maximumFrameAgeMs: Long = 1_600L,
 
     /** Exactly one dispatch ticket; gesture dispatch must check durable STOP again. */
     @Synchronized fun claimDispatch(id: String): Boolean {
-        if (emergencyStopped || pending?.id != id || pendingSent) return false
+        if (emergencyStopped || pending?.id != id || pendingSent ||
+            currentStatus != LiveCommandStatus.READY_TO_DISPATCH) return false
         pendingSent = true
         currentStatus = LiveCommandStatus.AWAITING_CONFIRMATION
+        return true
+    }
+
+    /** Deadline and command ID are bound to this dispatch, not the current screen. */
+    @Synchronized fun pendingResultDeadline(id: String): Long? =
+        pending?.takeIf { !emergencyStopped && it.id == id }
+            ?.let { it.createdMs + acknowledgementTimeoutMs }
+
+    @Synchronized fun expireUnconfirmedResult(id: String, nowMs: Long): Boolean {
+        val deadline = pendingResultDeadline(id) ?: return false
+        if (nowMs < deadline) return false
+        currentStatus = LiveCommandStatus.UNCERTAIN
         return true
     }
 
@@ -95,19 +117,20 @@ class LiveGameActionGuard(private val maximumFrameAgeMs: Long = 1_600L,
     @Synchronized fun observe(view: VerifiedLiveView, nowMs: Long): LiveCommandStatus {
         val command = pending ?: return LiveCommandStatus.REFUSED
         if (emergencyStopped) return LiveCommandStatus.REFUSED
-        if (nowMs - command.createdMs > acknowledgementTimeoutMs) {
-            // No automatic retry: uncertain means the tap might have happened.
-            currentStatus = LiveCommandStatus.UNCERTAIN
-            return currentStatus
-        }
+        // An uncertain tap may have reached the game. It must not be retried.
+        if (expireUnconfirmedResult(command.id, nowMs)) return currentStatus
         if (!pendingSent) return LiveCommandStatus.READY_TO_DISPATCH
         if (!view.foregroundVerified || !view.stageVerified ||
             view.captureEpoch != command.captureEpoch || view.handKey != command.handKey ||
             view.frameSequence <= command.basedOnFrame || nowMs < view.capturedAtMs ||
             nowMs - view.capturedAtMs > maximumFrameAgeMs) return currentStatus
         val ticket = view.verifiedEffectTicket
-        if (view.stateFingerprint != command.stateFingerprint && ticket != null &&
-            effectTicketVerifier(ticket, command, view, nowMs)) {
+        val signedEffect = ticket != null && view.stateFingerprint != command.stateFingerprint &&
+            effectTicketVerifier(ticket, command, view, nowMs)
+        val screenEffect = !signedEffect && view.screenEffectFrame?.let { frame ->
+            screenEffectVerifier(command, frame, view, nowMs)
+        } == true
+        if (signedEffect || screenEffect) {
             pending = null
             pendingSent = false
             currentStatus = LiveCommandStatus.CONFIRMED
@@ -120,7 +143,7 @@ class LiveGameActionGuard(private val maximumFrameAgeMs: Long = 1_600L,
     /** Read-only current command for an independently authenticated effect
      * receipt. Never exposes a new dispatch capability. */
     @Synchronized fun pendingCommandForEffect(): LiveCommand? =
-        pending?.takeIf { pendingSent && !emergencyStopped }
+        pending?.takeIf { pendingSent && !emergencyStopped && currentStatus == LiveCommandStatus.AWAITING_CONFIRMATION }
 
     /** Explicit operator reset after checking real game; never automated after timeout. */
     @Synchronized fun operatorResetAfterInspection() {
@@ -133,8 +156,11 @@ class LiveGameActionGuard(private val maximumFrameAgeMs: Long = 1_600L,
 
 /** Initialized disarmed; durable OperatorStopStore controls re-arming of the app. */
 object OnDeviceLiveActionControl {
-    val guard = LiveGameActionGuard(effectTicketVerifier = { ticket, command, view, now ->
-        OnDeviceEffectAuthority.consume(ticket, command, view, now)
-    })
+    val guard = LiveGameActionGuard(
+        effectTicketVerifier = { ticket, command, view, now ->
+            OnDeviceEffectAuthority.consume(ticket, command, view, now)
+        },
+        screenEffectVerifier = OnDeviceOneWinVisualEffects.observer::consume
+    )
     fun stop() = guard.stop()
 }

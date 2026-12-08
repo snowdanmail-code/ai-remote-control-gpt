@@ -13,7 +13,8 @@ data class OneWinCashLobbySnapshot(
     val windowGeneration: Long,
     val capturedAtMs: Long,
     val confirmedAtMs: Long,
-    val tables: List<OneWinCashLobbyTable>
+    val tables: List<OneWinCashLobbyTable>,
+    val visibleRows: List<OneWinCashLobbyTable> = tables
 ) {
     val authorizesBuyIn: Boolean get() = false
     val authorizesWager: Boolean get() = false
@@ -70,20 +71,6 @@ object OnDeviceOneWinCashLobby {
         parseDiagnostic = "Ожидаем первый OCR-кадр"
     }
 
-    private fun sameTables(a: List<OneWinCashLobbyTable>,
-                           b: List<OneWinCashLobbyTable>): Boolean =
-        a.size == b.size && a.isNotEmpty() && a.zip(b).all { (one, two) ->
-            one.label == two.label &&
-                one.occupiedSeats == two.occupiedSeats &&
-                one.totalSeats == two.totalSeats &&
-                one.smallBlindCents == two.smallBlindCents &&
-                one.bigBlindCents == two.bigBlindCents &&
-                one.minBuyInCents == two.minBuyInCents &&
-                one.maxBuyInCents == two.maxBuyInCents &&
-                abs(one.buyInOcrBox.centerX() - two.buyInOcrBox.centerX()) <= 12 &&
-                abs(one.buyInOcrBox.centerY() - two.buyInOcrBox.centerY()) <= 12
-        }
-
     /**
      * Call only for the lobby. This observer uses local Tesseract and is not
      * permitted to send a gesture, set a buy-in, or commit account funds.
@@ -125,11 +112,19 @@ object OnDeviceOneWinCashLobby {
             synchronized(this) {
                 if (currentToken != generation) return@inspectStructured
                 busy = false
-                if (OperatorStopStore.isStopped(context) || !rootStillSame() ||
-                    endMs - nowMs !in 0..MAX_AGE_MS) {
+                val elapsed = endMs - nowMs
+                val rejection = when {
+                    OperatorStopStore.isStopped(context) -> "активирован STOP"
+                    elapsed !in 0..MAX_AGE_MS -> "OCR не уложился в срок (${elapsed} мс)"
+                    !rootStillSame() -> "потеряна привязка к активному окну"
+                    else -> null
+                }
+                if (rejection != null) {
                     previous = null
                     result = null
-                    parseDiagnostic = "OCR-кадр отклонён: STOP, смена окна или устаревшие данные"
+                    priorSort = null
+                    confirmedSort = null
+                    parseDiagnostic = "OCR-кадр отклонён: $rejection"
                     return@inspectStructured
                 }
                 val lines = outcome.getOrNull()?.lines
@@ -167,6 +162,16 @@ object OnDeviceOneWinCashLobby {
                 }
                 priorSort = null
                 confirmedSort = null
+                val partialMenu = lines?.let(OneWinCashLobbySortParser::inspect)
+                if (partialMenu != null) {
+                    previous = null
+                    result = null
+                    parseDiagnostic = "Меню сортировки: распознано " +
+                        partialMenu.options.size + "/4; отсутствуют: " +
+                        OneWinLobbySort.entries.filterNot { partialMenu.options.containsKey(it) }
+                            .joinToString { it.russianLabel }
+                    return@synchronized
+                }
                 val scan = lines?.let(OneWinCashLobbyParser::read)
                 val counters = if (lines != null && scan != null)
                     OneWinCashLobbyReadOnlyDiagnostics.summarize(lines, scan)
@@ -181,18 +186,20 @@ object OnDeviceOneWinCashLobby {
                     origin.captureEpoch, requireNotNull(origin.windowGeneration),
                     origin.localFrameSequence, nowMs, scan.tables)
                 val p = previous
-                confirmedNew = if (p != null && p.sourcePackage == candidate.sourcePackage &&
+                val page = if (p != null && p.sourcePackage == candidate.sourcePackage &&
                     p.epoch == candidate.epoch && p.generation == candidate.generation &&
                     p.frameSeq < candidate.frameSeq &&
-                    candidate.timestamp - p.timestamp in 300..6_000L &&
-                    sameTables(p.tables, candidate.tables)
-                ) OneWinCashLobbySnapshot(candidate.sourcePackage, candidate.epoch,
-                    candidate.generation, candidate.timestamp, endMs, candidate.tables)
-                else null
+                    candidate.timestamp - p.timestamp in 300..6_000L
+                ) OneWinCashLobbySelector.confirmPage(p.tables, candidate.tables) else null
+                confirmedNew = page?.let {
+                    OneWinCashLobbySnapshot(candidate.sourcePackage, candidate.epoch,
+                        candidate.generation, candidate.timestamp, endMs, it.confirmedRows,
+                        visibleRows = it.visibleRows)
+                }
                 result = confirmedNew
                 previous = candidate
                 parseDiagnostic = counters + "; кадры=" +
-                    (if (confirmedNew != null) "ДВА СОВПАЛИ" else
+                    (if (confirmedNew != null) "ЛОББИ ПОДТВЕРЖДЕНО" else
                         if (p == null) "ожидаем второй" else "НЕ СОВПАЛИ") +
                     "; подтверждено=${confirmedNew?.tables?.size ?: 0}"
             }

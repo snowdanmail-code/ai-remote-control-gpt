@@ -63,7 +63,7 @@ class PokerInterviewReasoningLibraryTest(unittest.TestCase):
     def test_existing_gpt_advice_includes_compact_reasoning_without_changing_permissions(self):
         path = ROOT / "android/app/src/main/java/com/example/airemote/T043GptDecisionContract.kt"
         source = path.read_text(encoding="utf-8")
-        self.assertIn("NLHE virtual chips: reason by street, position, ranges", source)
+        self.assertIn("NLHE chip units: reason by street, position, ranges", source)
         self.assertIn("Compare baseline and value/bluff lines;", source)
         self.assertIn("exploit only supported leaks with enough samples.", source)
         self.assertIn("Unknown facts stay UNKNOWN; OCR provisional.", source)

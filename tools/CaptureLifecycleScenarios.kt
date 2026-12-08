@@ -27,6 +27,17 @@ object CaptureLifecycleScenarios {
         t(g.current() == CaptureLifecycle.IDLE, "failed start eventually releases gate")
         g.requestStop()
         t(g.mayRequestNewCapture(), "stop while idle stays idle")
+        fun permission(stopped: Boolean = false, permitted: Boolean = true,
+                       capturing: Boolean = true, bound: Boolean = true,
+                       accessibility: Boolean = true): String =
+            SessionPermissionText.render(stopped, permitted, capturing, bound, accessibility)
+
+        t(permission(stopped = true).endsWith("НЕТ — STOP"), "STOP overrides a stale capture binding")
+        t(permission(permitted = false).endsWith("НЕТ — управление не разрешено"), "consent is required")
+        t(permission(accessibility = false).endsWith("служба управления отключена"), "disconnected service is inactive")
+        t(permission(capturing = false, bound = false).endsWith("ожидается захват"), "fresh Android capture is required")
+        t(permission(bound = false).endsWith("нет привязки к текущему захвату"), "old capture binding is inactive")
+        t(permission().endsWith("АКТИВНО — привязано к текущему захвату"), "current capture binding is active")
         println("PASS: $checks capture-lifecycle checks")
     }
 }
