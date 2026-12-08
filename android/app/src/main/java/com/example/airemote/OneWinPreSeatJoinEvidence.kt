@@ -208,7 +208,7 @@ object OneWinBuyInDialogParser {
         val tag = variantLabel.find(variant)
         val pair = tag?.let {
             val amounts = variant.substring(it.range.last + 1)
-                .replace(Regex("""\s+stop$"""), "")
+                .replace(Regex("""(?i)\s+stop$"""), "")
             VirtualChipDisplayParser.parsePair(amounts)
         }
         val balance = parseAmountBand(valid, 165, 225,
