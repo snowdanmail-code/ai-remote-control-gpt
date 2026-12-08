@@ -99,7 +99,10 @@ object OneWinBetEditorScenarios {
             return source.observe(ticket, time + 10, frame, visual, strip, regions, pair,
                 CaptureViewport(1080, 2340, 1080, 2340, 0, 0, 1080, 2340), 4, hand)
         }
+        check(capture(49, "не прочитан") == null)
+        check(source.waitingReason == "номер раздачи не прочитан")
         check(capture(50, "101") == null)
+        check(source.waitingReason == "ожидаем второй согласованный кадр хода")
         val first = requireNotNull(capture(51, "101"))
         check(first.handId.endsWith("-101"))
         val manualActions = listOf(

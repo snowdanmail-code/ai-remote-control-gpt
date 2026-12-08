@@ -19,6 +19,13 @@ internal class ScreenPokerTurnSource {
     private var lastHand: Long? = null
     private var lastBoard: List<String>? = null
     private var lastHole: List<String>? = null
+    var waitingReason = "ожидаем новый кадр"
+        private set
+
+    private fun waiting(reason: String): AutonomousObservation? {
+        waitingReason = reason
+        return null
+    }
 
     fun reset() {
         warmPrior = null
@@ -31,6 +38,7 @@ internal class ScreenPokerTurnSource {
         lastHand = null
         lastBoard = null
         lastHole = null
+        waitingReason = "ожидаем новый кадр"
     }
 
     fun pause() {
@@ -66,7 +74,7 @@ internal class ScreenPokerTurnSource {
             warmPrior = null
             lastClosed = null
             closedFrames = 0
-            return null
+            return waiting("нет свежего кадра с подтверждённым индикатором хода")
         }
         // Precompute from independently repeated card/roster observations;
         // this does not mark a turn verified and has no gesture authority.
@@ -93,25 +101,26 @@ internal class ScreenPokerTurnSource {
                 currentFingerprint = null
                 serial++
             }
-            return null
+            return waiting("ожидаем ход HERO")
         }
         lastClosed = null
         closedFrames = 0
-        if (display.state != TurnDisplayState.READY ||
-            controls?.status != ActionStripStatus.STABLE_DIAGNOSTIC ||
-            controls.frameSequence != ticket.frameSequence ||
-            regions?.status != RegionObservationStatus.OBSERVED ||
-            regions.frameSequence != ticket.frameSequence ||
-            reading == null || !reading.hasCurrentMeasurements || reading.frameSequence != ticket.frameSequence) {
-            prior = null
-            return null
-        }
+        if (display.state != TurnDisplayState.READY)
+            return waiting("индикатор хода HERO не подтверждён")
+        if (controls?.status != ActionStripStatus.STABLE_DIAGNOSTIC ||
+            controls.frameSequence != ticket.frameSequence)
+            return waiting("игровые кнопки не подтверждены на текущем кадре")
+        if (regions?.status != RegionObservationStatus.OBSERVED ||
+            regions.frameSequence != ticket.frameSequence)
+            return waiting("области калибровки не прочитаны на текущем кадре")
+        if (reading == null || !reading.hasCurrentMeasurements || reading.frameSequence != ticket.frameSequence)
+            return waiting("нет согласованных измерений стола")
         val cards = frame.playerCardsAtCapture?.takeIf {
             it.captureEpoch == ticket.captureEpoch &&
                 ticket.capturedAtMs - it.capturedAtMs in 0L..1_400L &&
                 it.minimumSimilarity >= .78 && it.hole.size == 2 &&
                 (it.hole + it.community).distinct().size == it.hole.size + it.community.size
-        } ?: return null
+        } ?: return waiting("карты HERO не подтверждены")
         val stage = when (cards.community.size) {
             0 -> HandStage.PREFLOP
             3 -> HandStage.FLOP
@@ -120,20 +129,20 @@ internal class ScreenPokerTurnSource {
             else -> return null
         }
         val seconds = regions.fields.singleOrNull { it.role == RealFieldRole.TIMER }
-            ?.numericValue?.takeIf { it in 3L..120L } ?: return null
-        val pot = reading.potMinor?.takeIf { it >= 0L } ?: return null
+            ?.numericValue?.takeIf { it in 3L..120L } ?: return waiting("таймер хода не прочитан или осталось меньше трёх секунд")
+        val pot = reading.potMinor?.takeIf { it >= 0L } ?: return waiting("банк не подтверждён")
         val taps = controls.stable.mapNotNull { cue ->
             VerifiedScreenProjection.project(cue, viewport, ticket.sourcePackage, ticket.windowGeneration)
         }.associateBy { it.exactAction }.toMutableMap()
         val check = taps[LiveAction.CHECK]
         val call = taps[LiveAction.CALL]
         if (!viewport.valid() || taps[LiveAction.FOLD] == null ||
-            (check == null) == (call == null)) return null
+            (check == null) == (call == null)) return waiting("нет однозначных кнопок Fold и Check/Call")
         val cost = if (check != null) 0L else VirtualChipDisplayParser
             .parseActionAmount(requireNotNull(call).recognizedLabel, LiveAction.CALL)
-            ?.takeIf { it > 0L } ?: return null
+            ?.takeIf { it > 0L } ?: return waiting("сумма Call не прочитана")
         val stack = heroSeat?.let { reading.seatStacksMinor[it] }
-        if (cost > 0L && (stack == null || cost > stack)) return null
+        if (cost > 0L && (stack == null || cost > stack)) return waiting("стек HERO для Call не подтверждён")
         val sized = listOfNotNull(taps[LiveAction.BET], taps[LiveAction.RAISE]).singleOrNull()
         val committed = heroSeat?.let { reading.seatContributionsMinor[it] }
             ?: 0L.takeIf { stage == HandStage.PREFLOP && cost == 0L &&
@@ -144,14 +153,15 @@ internal class ScreenPokerTurnSource {
             taps.remove(LiveAction.BET)
             taps.remove(LiveAction.RAISE)
         }
-        val handNumber = recordedHandId?.toLongOrNull() ?: return null
+        val handNumber = recordedHandId?.toLongOrNull() ?: return waiting("номер раздачи не прочитан")
         val previousHand = lastHand
         val previousBoard = lastBoard
         if (previousHand != null &&
             (handNumber < previousHand ||
                 handNumber > previousHand && stage != HandStage.PREFLOP ||
                 handNumber == previousHand && (cards.hole != lastHole ||
-                    previousBoard != null && cards.community.take(previousBoard.size) != previousBoard))) return null
+                    previousBoard != null && cards.community.take(previousBoard.size) != previousBoard)))
+            return waiting("номер раздачи, карты или улица противоречат предыдущему кадру")
         val dealer = regions.fields.singleOrNull {
             it.role == RealFieldRole.SEAT_DEALER && it.text.trim().uppercase() == "D"
         }?.seatIndex
@@ -164,7 +174,8 @@ internal class ScreenPokerTurnSource {
         if (old == null || !old.ticket.sameWindow(ticket) || old.fingerprint != evidence.fingerprint ||
             ticket.frameSequence <= old.ticket.frameSequence ||
             ticket.capturedAtMs - old.ticket.capturedAtMs !in 100L..2_800L ||
-            seconds > old.seconds) return null
+            seconds > old.seconds) return waiting("ожидаем второй согласованный кадр хода")
+        waitingReason = ""
         val table = "screen-${ticket.captureEpoch}-${ticket.windowGeneration}"
         val hand = "$table-$handNumber"
         lastHand = handNumber

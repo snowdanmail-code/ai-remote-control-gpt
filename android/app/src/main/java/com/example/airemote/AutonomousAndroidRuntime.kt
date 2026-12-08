@@ -415,7 +415,12 @@ object OnDeviceAutonomousRuntime {
         val obs = screenSource.observe(ticket, now, frame, FrameStore.confirmedTurnVisual,
             FrameStore.lastActionStrip, FrameStore.lastRealFrameRegions, FrameStore.lastSeatRound,
             viewport, OneWinPortraitHeroSeat.inferBottomSeat(OnDeviceRealFrameRegions.activeProfile()),
-            handNumber) ?: return
+            handNumber)
+        if (obs == null) {
+            if (loop.status().state == AutoLoopState.WAITING_FOR_PROOF)
+                lastStatus = AutonomousLoopResult(AutoLoopState.WAITING_FOR_PROOF, screenSource.waitingReason)
+            return
+        }
         if (FrameStore.latest !== frame || !OnDeviceVerifiedDispatchAdmission.gate.admitScreenTurn(
                 obs, now, OperatorStopStore.isStopped(context))) return
         OnDeviceTurnTiming.verified(obs, now)

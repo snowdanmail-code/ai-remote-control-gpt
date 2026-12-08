@@ -51,8 +51,16 @@ object OnDeviceAutomaticOcr {
                     val lines = response.getOrNull()?.lines.orEmpty()
                     val handNumber = RecordedPokerScreenLayout.handId(lines)
                     val fallbackProfile = if (!OnDeviceRealFrameRegions.configured() &&
-                        LiveGamePermissionGate.permitted() &&
-                        OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(expectedOrigin))
+                        !CaptureObservationMode.isSpectator() &&
+                        LiveGamePermissionGate.permitsVirtualChipActions(ticket.sourcePackage, ticket.captureEpoch) &&
+                        (OnDeviceOneWinPreSeatScanner.verifiedSeatedIn(expectedOrigin) ||
+                            OnDeviceOneWinRecordedTableUi.current(finishedAt)?.let { panel ->
+                                panel.sourcePackage == ticket.sourcePackage &&
+                                    panel.captureEpoch == ticket.captureEpoch &&
+                                    panel.windowGeneration == ticket.windowGeneration &&
+                                    finishedAt - panel.latestCapturedAtMs in 0L..1_800L &&
+                                    panel.reading.panel == OneWinRecordedTablePanel.HERO_TURN
+                            } == true))
                         RecordedPokerScreenLayout.calibrated(frame, ticket, lines) else null
                     // All mutations and final provenance checks serialize with STOP.
                     val published = FrameStore.commitOcrIfCurrent(ticket, finishedAt, {
