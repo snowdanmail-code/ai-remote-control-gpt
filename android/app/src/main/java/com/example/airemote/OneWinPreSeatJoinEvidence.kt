@@ -191,6 +191,9 @@ object OneWinBuyInDialogParser {
         return (row.mapNotNull { amountAfter(it.text, keyword) } +
             listOfNotNull(amountAfter(joined, keyword))).distinct().singleOrNull()
     }
+    internal fun isOkayLabel(text: String): Boolean =
+        norm(text).replace('о', 'o').replace('к', 'k').replace(" ", "") == "ok"
+
     fun read(lines: List<PositionedOcrLine>): OneWinBuyInDialogReading {
         val valid = lines.filter { it.box.valid() && it.text.isNotBlank() }
         val hasHeader = valid.any {
@@ -203,7 +206,11 @@ object OneWinBuyInDialogParser {
             norm(it.text) != "stop" }.sortedBy { it.box.left }
             .joinToString(" ") { it.text }
         val tag = variantLabel.find(variant)
-        val pair = tag?.let { VirtualChipDisplayParser.parsePair(variant.substring(it.range.last + 1)) }
+        val pair = tag?.let {
+            val amounts = variant.substring(it.range.last + 1)
+                .replace(Regex("""\s+stop$"""), "")
+            VirtualChipDisplayParser.parsePair(amounts)
+        }
         val balance = parseAmountBand(valid, 165, 225,
             Regex("""доступно\s+средств|available\s+(funds|balance)"""))
         val debit = parseAmountBand(valid, 216, 279,
@@ -230,7 +237,7 @@ object OneWinBuyInDialogParser {
         // or a Cyrillic K and O. Normalize only inside the confirmation area.
         val ok = valid.filter { it.box.centerY() in 916..991 &&
             it.box.centerX() in 350..680 &&
-            norm(it.text).replace('о','o').replace('к','k').replace(" ","") == "ok"
+            isOkayLabel(it.text)
         }.singleOrNull()?.box
         val rebuy = valid.any { it.box.centerY() in 388..525 &&
             (norm(it.text).contains("авто ребай") ||

@@ -34,6 +34,7 @@ object OnDeviceOneWinPreSeatScanner {
     private var epoch = -1L
     private var inFlight = false
     private var lastRun = -INTERVAL_MS
+    private var lastBuyInDiagnostic: String? = null
     private val arrowAgreement = OneWinFreeSeatAgreement()
     private val buyInAgreement = OneWinBuyInAgreement()
     private var knownVacancies = emptyList<OneWinVacantSeatMarker>()
@@ -117,6 +118,7 @@ object OnDeviceOneWinPreSeatScanner {
         epoch = -1L
         inFlight = false
         lastRun = -INTERVAL_MS
+        lastBuyInDiagnostic = null
         knownVacancies = emptyList()
         armSeatEntry = false
         autoConfirmMinimum = false
@@ -429,6 +431,12 @@ object OnDeviceOneWinPreSeatScanner {
             ticket.capturedAtMs > (lastBuyInDialogFrameAtMs ?: Long.MAX_VALUE) &&
             ticket.sourcePackage == observedPackage && ticket.captureEpoch == epoch
 
+    private fun reportBuyIn(context: Context, reason: String) {
+        if (reason == lastBuyInDiagnostic) return
+        lastBuyInDiagnostic = reason
+        OnDeviceAnalysisReport.event(context, "buyin", reason)
+    }
+
     fun offer(context: Context, frame: Bitmap, origin: WindowOriginAssessment,
               capturedAt: Long, tableLike: Boolean,
               rootStillSame: () -> Boolean) {
@@ -544,7 +552,7 @@ object OnDeviceOneWinPreSeatScanner {
             }
         }
         OnDeviceCashLobbyTextRecognition.inspectStructured(context,
-            evidence.second) { outcome ->
+            evidence.second, recoverBuyInOkay = true) { outcome ->
             val now = SystemClock.elapsedRealtime()
             synchronized(this) {
                 if (generation != session) return@inspectStructured
@@ -636,6 +644,7 @@ object OnDeviceOneWinPreSeatScanner {
                 }
                 lastBuyInDialogFrameAtMs = ticket.capturedAtMs
                 if (reading.status == OneWinBuyInReadingStatus.INCOMPLETE) {
+                    reportBuyIn(context, reading.reason)
                     buyInAgreement.reset()
                     postBuyInHero.reset()
                     if (okTapAttempted) {
@@ -694,6 +703,7 @@ object OnDeviceOneWinPreSeatScanner {
                     lastVerifiedBuyIn = if (buyInVerifiedOnce) agreed else null
                     postBuyInHero.reset()
                 }
+                if (agreed == null) reportBuyIn(context, "Окно прочитано; нужны два согласованных кадра")
                 val previous = status
                 status = if (agreed != null)
                     OneWinPreSeatDiagnostic(OneWinPreSeatPhase.BUYIN_VERIFIED,
@@ -721,7 +731,7 @@ object OnDeviceOneWinPreSeatScanner {
                     !LocalPlayerCheckPilot.isActive()) {
                     val decision = OneWinMinimumBuyInPolicy.evaluate(
                         agreed, minimumTapAttempted, selectedTable)
-                    OnDeviceAnalysisReport.event(context,"buyin",decision.explanation)
+                    reportBuyIn(context, decision.explanation)
                     when (decision.step) {
                         OneWinMinBuyInStep.PRESS_OK -> {
                             if (LiveGamePermissionGate.permitsVirtualChipActions(
@@ -729,6 +739,7 @@ object OnDeviceOneWinPreSeatScanner {
                                 dispatchMinimumBuyInDecision(now, ticket,
                                     originalFrameWidth, originalFrameHeight, agreed, decision)
                             } else {
+                                reportBuyIn(context, "Разрешение виртуальной сессии не связано с текущим захватом")
                                 autoConfirmMinimum = false
                                 status = status.copy(description =
                                     "Минимум проверен; разрешение виртуальной сессии не связано с текущим захватом.")

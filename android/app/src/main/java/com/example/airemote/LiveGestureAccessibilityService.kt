@@ -801,7 +801,10 @@ class LiveGestureAccessibilityService : AccessibilityService() {
         ticket: OneWinBuyInTapTicket, finished: (Boolean) -> Unit
     ) {
         main.post {
-            fun reject() { finished(false) }
+            fun reject(reason: String) {
+                OnDeviceAnalysisReport.event(applicationContext, "buyin", reason)
+                finished(false)
+            }
             val now = SystemClock.elapsedRealtime()
             if ((ticket.purpose == OneWinBuyInTapPurpose.CONFIRM_OK &&
                     !LiveGamePermissionGate.permitsVirtualChipActions(
@@ -817,7 +820,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 LocalPlayerCheckPilot.isActive() ||
                 OnDeviceAutonomousRuntime.status().state ==
                     AutoLoopState.WAITING_FOR_RESULT) {
-                reject(); return@post
+                reject("Касание бай-ина отклонено: срок, разрешение или состояние сессии"); return@post
             }
             val rootNode = rootInActiveWindow
             val rootPackage = rootNode?.packageName?.toString()
@@ -832,7 +835,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 origin.observedPackage != ticket.sourcePackage ||
                 origin.captureEpoch != ticket.captureEpoch ||
                 origin.windowGeneration != ticket.windowGeneration) {
-                reject(); return@post
+                reject("Касание бай-ина отклонено: окно или источник кадра изменились"); return@post
             }
             val box = ticket.target
             if (!box.valid() || ticket.minimumCents <= 0L ||
@@ -845,7 +848,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                         ticket.expected.minimumCents != ticket.minimumCents ||
                         ticket.expected.debitCents != ticket.minimumCents ||
                         ticket.expected.inputCents != ticket.minimumCents))) {
-                reject(); return@post
+                reject("Касание бай-ина отклонено: сумма или координаты не подтверждены"); return@post
             }
             val m = resources.displayMetrics
             if (ticket.frameWidth !in 320..5000 ||
@@ -856,7 +859,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 kotlin.math.abs(m.heightPixels - ticket.frameHeight) >
                     ticket.frameHeight / 50 ||
                 m.widthPixels.toDouble() / m.heightPixels !in 0.44..0.50) {
-                reject(); return@post
+                reject("Касание бай-ина отклонено: размеры экрана и захвата не согласованы"); return@post
             }
             val x = (box.centerX().toLong() * ticket.frameWidth / 1000L).toInt()
             val y = (box.centerY().toLong() * ticket.frameHeight / 1000L).toInt()
@@ -864,14 +867,14 @@ class LiveGestureAccessibilityService : AccessibilityService() {
             if (overlay != null && stopOverlay != null &&
                 x >= overlay.x && x < overlay.x + overlay.width &&
                 y >= overlay.y && y < overlay.y + overlay.height) {
-                reject(); return@post
+                reject("Касание бай-ина отклонено: кнопку перекрывает STOP"); return@post
             }
             if (OperatorStopStore.isStopped(applicationContext) ||
                 !OnDeviceOneWinPreSeatScanner.buyInTicketMatches(
                     ticket, SystemClock.elapsedRealtime()) ||
                 rootInActiveWindow?.packageName?.toString() != ticket.sourcePackage ||
                 FrameStore.captureEpoch != ticket.captureEpoch) {
-                reject(); return@post
+                reject("Касание бай-ина отклонено: изменилась сессия перед жестом"); return@post
             }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(
@@ -892,7 +895,10 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                     finishOnce(false)
                 }
             }, main)
-            if (!submitted) finishOnce(false)
+            if (!submitted) {
+                OnDeviceAnalysisReport.event(applicationContext, "buyin", "Android не отправил жест бай-ина")
+                finishOnce(false)
+            }
         }
     }
 
@@ -1151,7 +1157,7 @@ class LiveGestureAccessibilityService : AccessibilityService() {
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (prefs.getFloat("x_fraction", 1f).coerceIn(0f, 1f) * maxX).toInt()
+            x = (prefs.getFloat("x_fraction", 0f).coerceIn(0f, 1f) * maxX).toInt()
             y = top + (prefs.getFloat("y_fraction", 0f).coerceIn(0f, 1f) * (maxY - top)).toInt()
             title = "AI Remote Control STOP"
         }

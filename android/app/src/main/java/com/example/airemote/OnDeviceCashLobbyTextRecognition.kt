@@ -309,8 +309,38 @@ object OnDeviceCashLobbyTextRecognition {
         }
     }
 
+    private fun recoverBuyInConfirmation(tess: TessBaseAPI, bitmap: Bitmap,
+                                         primary: List<PositionedOcrLine>): List<PositionedOcrLine> {
+        val reading = OneWinBuyInDialogParser.read(primary)
+        if (reading.status != OneWinBuyInReadingStatus.INCOMPLETE || reading.okBox != null ||
+            reading.smallBlindCents == null || reading.bigBlindCents == null ||
+            reading.availableCents == null || reading.minimumCents == null ||
+            reading.maximumCents == null || reading.inputCents == null ||
+            reading.debitCents != reading.inputCents) return primary
+        val left = bitmap.width * 35 / 100
+        val top = bitmap.height * 916 / 1000
+        val width = bitmap.width * 68 / 100 - left
+        val height = bitmap.height * 991 / 1000 - top
+        val crop = Bitmap.createBitmap(bitmap, left, top, width, height)
+        val prepared = Bitmap.createScaledBitmap(crop, width * 2, height * 2, true)
+        try {
+            tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_LINE)
+            val target = readLines(tess, prepared, bitmap.width * 2, bitmap.height * 2,
+                left * 2, top * 2).singleOrNull { OneWinBuyInDialogParser.isOkayLabel(it.text) }
+            if (target == null) return primary
+            val candidate = primary + target
+            return if (OneWinBuyInDialogParser.read(candidate).status == OneWinBuyInReadingStatus.VERIFIED)
+                candidate else primary
+        } finally {
+            tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
+            prepared.recycle()
+            crop.recycle()
+        }
+    }
+
     fun inspectStructured(context: Context, jpeg: ByteArray,
                           recoverLobbyButtons: Boolean = false,
+                          recoverBuyInOkay: Boolean = false,
                           callback: (Result<LocalOcrSnapshot>) -> Unit) {
         val app = context.applicationContext
         worker.execute {
@@ -326,7 +356,8 @@ object OnDeviceCashLobbyTextRecognition {
                             val recovered = recoverBuyInButtons(tess, bitmap, primary)
                             recoverPortraitLobby(tess, bitmap, recovered)
                         }
-                    } else primary
+                    } else if (recoverBuyInOkay) recoverBuyInConfirmation(tess, bitmap, primary)
+                    else primary
                     LocalOcrSnapshot(lines, SystemClock.elapsedRealtime() - started)
                 } finally { bitmap.recycle() }
             }

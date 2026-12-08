@@ -40,8 +40,9 @@ class OperatorAuthorizationSourceTest(unittest.TestCase):
         buy_in = service.split('internal fun offerOneWinBuyInNavigation(', 1)[1]
         buy_in = buy_in.split('internal fun checkOneWinWaitBigBlind(', 1)[0]
         guard = buy_in.index('!LiveGamePermissionGate.permitsVirtualChipActions(')
-        self.assertLess(guard, buy_in.index('reject(); return@post', guard))
-        self.assertLess(buy_in.index('reject(); return@post', guard),
+        rejection = buy_in.index('reject("Касание бай-ина отклонено:', guard)
+        self.assertLess(guard, rejection)
+        self.assertLess(buy_in.index('return@post', rejection),
                         buy_in.index('dispatchGameGesture(gesture'))
         self.assertIn('hasAuthorizedGameRoot() && dispatchGesture(gesture, callback, handler)', service)
 
